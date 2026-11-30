@@ -2893,7 +2893,12 @@ else()
         set(bundle_identifier "com.tdesktop.Telegram")
     endif()
     set(bundle_entitlements "Telegram.entitlements")
-    set(output_name "Telegram")
+    if (WIN32)
+        # Telewhite: Telewhite.exe, not the Telegram.exe of the official app.
+        set(output_name "Telewhite")
+    else()
+        set(output_name "Telegram")
+    endif()
 endif()
 
 if (CMAKE_GENERATOR STREQUAL Xcode)
@@ -2946,6 +2951,12 @@ else()
 endif()
 
 set_target_properties(Telegram PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${output_folder})
+
+if (WIN32 AND MSVC)
+    # Telewhite: the linker map turns "Telewhite.exe+0x..." of a crash report
+    # into function names, see build/telewhite_symbolize.py.
+    target_link_options(Telegram PRIVATE /MAP)
+endif()
 
 if (MSVC)
     target_link_libraries(Telegram
