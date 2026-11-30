@@ -5,9 +5,11 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 Batch 42: updates inside Telewhite and the story rings in the shape of
-the userpics. Telewhite compares the commit it was built from with the
-"latest" release of lucudar/telewhite-build, offers the new build, then
-downloads it, replaces Telegram.exe after the exit and starts again.
+the userpics. Telewhite compares the commit it was built from with a
+release of lucudar/telewhite-build (stable: the latest release, beta: the
+newest one), offers the new build, downloads it, checks its SHA-256 with
+SHA256SUMS.txt of the release, replaces the exe after the exit and starts
+again (batch 43: channels, checksums, rollback of a failed copy).
 See telewhite_patch.py for the format.
 '''
 import os
@@ -61,8 +63,11 @@ def write_build_info(root):
 write_build_info(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 
-UPDATES_CODE = r'''// The updates of Telewhite: the "latest" release of the build repository
-// is compared with the commit this build was made from.
+UPDATES_CODE = r'''// The updates of Telewhite: a release of the build repository is compared
+// with the commit this build was made from. The stable channel takes the
+// latest release, the beta channel the newest one, prereleases included.
+// The archive is installed only when its SHA-256 matches SHA256SUMS.txt
+// of the same release.
 enum class UpdateState {
 	Unknown,
 	Checking,
@@ -78,16 +83,31 @@ struct UpdatesData {
 	rpl::variable<int> progress = 0;
 	QString sha;
 	QString url;
+	QString sums;
+	bool prerelease = false;
 	QString offered;
 	base::weak_ptr<Window::SessionController> controller;
 	base::Timer timer;
 	bool started = false;
 };
 
+constexpr auto kUpdatesBetaKey = "telewhite-updates-beta";
+constexpr auto kUpdatesArchive = "Telewhite-x64.zip";
+constexpr auto kUpdatesSums = "SHA256SUMS.txt";
+
 // Never destroyed: the network manager is a child of the application.
 [[nodiscard]] UpdatesData &Updates() {
 	static const auto result = new UpdatesData();
 	return *result;
+}
+
+[[nodiscard]] bool UpdatesBeta() {
+	return Core::App().settings().readPref<bool>(kUpdatesBetaKey, false);
+}
+
+void SetUpdatesBeta(bool beta) {
+	Core::App().settings().writePref<bool>(kUpdatesBetaKey, beta);
+	Core::App().saveSettingsDelayed();
 }
 
 [[nodiscard]] QNetworkAccessManager *UpdatesManager() {
@@ -105,63 +125,126 @@ void UpdatesToast(const QString &text) {
 	}
 }
 
+void UpdatesFailed(const QString &text) {
+	Updates().state = UpdateState::Failed;
+	UpdatesToast(text);
+}
+
 [[nodiscard]] QString QuotePowerShell(QString value) {
 	return u"'"_q + value.replace(u"'"_q, u"''"_q) + u"'"_q;
 }
 
-// Telegram.exe can't be replaced while it runs: the script waits for
-// the exit, unpacks the archive, copies the new exe and starts it.
+void UpdatesFetch(
+		const QString &url,
+		bool progress,
+		Fn<void(QByteArray)> done,
+		Fn<void()> fail) {
+	auto request = QNetworkRequest(QUrl(url));
+	request.setRawHeader("User-Agent", "Telewhite");
+	request.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::NoLessSafeRedirectPolicy);
+	const auto reply = UpdatesManager()->get(request);
+	if (progress) {
+		QObject::connect(
+			reply,
+			&QNetworkReply::downloadProgress,
+			reply,
+			[=](qint64 received, qint64 total) {
+				if (total > 0) {
+					Updates().progress = int(received * 100 / total);
+				}
+			});
+	}
+	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
+		reply->deleteLater();
+		if (reply->error() != QNetworkReply::NoError) {
+			fail();
+			return;
+		}
+		done(reply->readAll());
+	});
+}
+
+// The line of SHA256SUMS.txt for the file: "<sha256 in hex>  <name>".
+[[nodiscard]] QByteArray ExpectedHash(
+		const QByteArray &sums,
+		const QString &name) {
+	for (const auto &line : sums.split('\n')) {
+		const auto parts = line.simplified().split(' ');
+		if (parts.size() < 2) {
+			continue;
+		}
+		auto file = parts.last();
+		if (file.startsWith('*')) {
+			file = file.mid(1);
+		}
+		if (QString::fromUtf8(file) == name) {
+			return parts.first().toLower();
+		}
+	}
+	return QByteArray();
+}
+
+// Telewhite.exe can't be replaced while it runs: PowerShell waits for
+// the exit, unpacks the checked archive, keeps the old exe as .old, copies
+// the new one and starts it. If the copy fails, the old exe is put back.
+// The script goes as -EncodedCommand: no script file, no change of the
+// execution policy, and the archive is unpacked by .NET, not by a module.
 void InstallUpdate(const QString &folder, const QString &zip) {
-	auto &updates = Updates();
-	const auto exe = QDir::toNativeSeparators(
-		QCoreApplication::applicationFilePath());
-	const auto files = QDir::toNativeSeparators(folder + u"/files"_q);
-	const auto error = QDir::toNativeSeparators(
-		folder + u"/update-error.txt"_q);
-	const auto script = folder + u"/update.ps1"_q;
+	const auto quoted = [](const QString &path) {
+		return QuotePowerShell(QDir::toNativeSeparators(path));
+	};
 	const auto lines = QStringList{
 		u"$ErrorActionPreference = 'Stop'"_q,
-		u"$exe = "_q + QuotePowerShell(exe),
+		u"$exe = "_q + quoted(QCoreApplication::applicationFilePath()),
+		u"$zip = "_q + quoted(zip),
+		u"$files = "_q + quoted(folder + u"/files"_q),
+		u"$log = "_q + quoted(folder + u"/update-error.txt"_q),
+		u"$backup = $exe + '.old'"_q,
+		u"$saved = $false"_q,
 		u"Wait-Process -Id "_q
 			+ QString::number(QCoreApplication::applicationPid())
 			+ u" -Timeout 60 -ErrorAction SilentlyContinue"_q,
 		u"Start-Sleep -Milliseconds 500"_q,
 		u"try {"_q,
-		u"\tExpand-Archive -LiteralPath "_q
-			+ QuotePowerShell(QDir::toNativeSeparators(zip))
-			+ u" -DestinationPath "_q
-			+ QuotePowerShell(files)
-			+ u" -Force"_q,
-		u"\tCopy-Item -LiteralPath (Join-Path "_q
-			+ QuotePowerShell(files)
-			+ u" 'Telegram.exe') -Destination $exe -Force"_q,
+		u"\tAdd-Type -AssemblyName System.IO.Compression.FileSystem"_q,
+		u"\t[IO.Compression.ZipFile]::ExtractToDirectory($zip, $files)"_q,
+		u"\t$new = Join-Path $files 'Telewhite.exe'"_q,
+		u"\tif (-not (Test-Path -LiteralPath $new)) {"
+			" $new = Join-Path $files 'Telegram.exe' }"_q,
+		u"\tif (-not (Test-Path -LiteralPath $new)) {"
+			" throw 'No Telewhite.exe in the archive' }"_q,
+		u"\tCopy-Item -LiteralPath $exe -Destination $backup -Force"_q,
+		u"\t$saved = $true"_q,
+		u"\tCopy-Item -LiteralPath $new -Destination $exe -Force"_q,
+		u"\t$license = Join-Path $files 'LICENSE.txt'"_q,
+		u"\tif (Test-Path -LiteralPath $license) {"
+			" Copy-Item -LiteralPath $license -Destination"
+			" (Join-Path ([IO.Path]::GetDirectoryName($exe)) 'LICENSE.txt')"
+			" -Force -ErrorAction SilentlyContinue }"_q,
 		u"} catch {"_q,
-		u"\t$_ | Out-File -FilePath "_q + QuotePowerShell(error),
+		u"\t$_ | Out-File -LiteralPath $log -Encoding utf8"_q,
+		u"\tif ($saved) { Copy-Item -LiteralPath $backup -Destination $exe"
+			" -Force -ErrorAction SilentlyContinue }"_q,
 		u"}"_q,
 		u"Start-Process -FilePath $exe"_q,
 	};
-	auto file = QFile(script);
-	if (!file.open(QIODevice::WriteOnly)) {
-		updates.state = UpdateState::Failed;
-		UpdatesToast(u"Не удалось подготовить обновление"_q);
-		return;
-	}
-	// With the BOM Windows PowerShell reads the Cyrillic paths right.
-	file.write("\xEF\xBB\xBF");
-	file.write(lines.join(u"\r\n"_q).toUtf8());
-	file.close();
+	const auto script = lines.join(u"\r\n"_q);
+	// PowerShell takes the encoded command as base64 of UTF-16LE.
+	const auto encoded = QByteArray(
+		reinterpret_cast<const char*>(script.utf16()),
+		script.size() * 2).toBase64();
 	const auto started = QProcess::startDetached(u"powershell.exe"_q, {
 		u"-NoProfile"_q,
-		u"-ExecutionPolicy"_q,
-		u"Bypass"_q,
+		u"-NonInteractive"_q,
 		u"-WindowStyle"_q,
 		u"Hidden"_q,
-		u"-File"_q,
-		QDir::toNativeSeparators(script),
+		u"-EncodedCommand"_q,
+		QString::fromLatin1(encoded),
 	});
 	if (!started) {
-		updates.state = UpdateState::Failed;
-		UpdatesToast(u"Не удалось запустить обновление"_q);
+		UpdatesFailed(u"Не удалось запустить обновление"_q);
 		return;
 	}
 	Core::Quit();
@@ -170,50 +253,50 @@ void InstallUpdate(const QString &folder, const QString &zip) {
 void DownloadUpdate() {
 	auto &updates = Updates();
 	if (updates.url.isEmpty()
+		|| updates.sums.isEmpty()
 		|| updates.state.current() == UpdateState::Downloading) {
 		return;
 	}
 	updates.state = UpdateState::Downloading;
 	updates.progress = 0;
 	UpdatesToast(u"Скачиваю обновление, Telewhite перезапустится сам"_q);
-	auto request = QNetworkRequest(QUrl(updates.url));
-	request.setRawHeader("User-Agent", "Telewhite");
-	request.setAttribute(
-		QNetworkRequest::RedirectPolicyAttribute,
-		QNetworkRequest::NoLessSafeRedirectPolicy);
-	const auto reply = UpdatesManager()->get(request);
-	QObject::connect(
-		reply,
-		&QNetworkReply::downloadProgress,
-		reply,
-		[=](qint64 received, qint64 total) {
-			if (total > 0) {
-				Updates().progress = int(received * 100 / total);
+	const auto url = updates.url;
+	UpdatesFetch(updates.sums, false, [=](QByteArray sums) {
+		const auto expected = ExpectedHash(
+			sums,
+			QString::fromLatin1(kUpdatesArchive));
+		if (expected.size() != 64) {
+			UpdatesFailed(
+				u"В релизе нет контрольной суммы архива, обновление отменено"_q);
+			return;
+		}
+		UpdatesFetch(url, true, [=](QByteArray bytes) {
+			const auto actual = QCryptographicHash::hash(
+				bytes,
+				QCryptographicHash::Sha256).toHex();
+			if (bytes.isEmpty() || actual != expected) {
+				UpdatesFailed(
+					u"Архив не прошёл проверку SHA-256, обновление отменено"_q);
+				return;
 			}
+			const auto folder = QDir::tempPath() + u"/telewhite-update"_q;
+			QDir(folder).removeRecursively();
+			QDir().mkpath(folder);
+			const auto zip = folder + u"/"_q
+				+ QString::fromLatin1(kUpdatesArchive);
+			auto archive = QFile(zip);
+			if (!archive.open(QIODevice::WriteOnly)
+				|| archive.write(bytes) != bytes.size()) {
+				UpdatesFailed(u"Не удалось сохранить обновление"_q);
+				return;
+			}
+			archive.close();
+			InstallUpdate(folder, zip);
+		}, [] {
+			UpdatesFailed(u"Не удалось скачать обновление"_q);
 		});
-	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
-		reply->deleteLater();
-		auto &now = Updates();
-		if (reply->error() != QNetworkReply::NoError) {
-			now.state = UpdateState::Failed;
-			UpdatesToast(u"Не удалось скачать обновление"_q);
-			return;
-		}
-		const auto folder = QDir::tempPath() + u"/telewhite-update"_q;
-		QDir(folder).removeRecursively();
-		QDir().mkpath(folder);
-		const auto zip = folder + u"/Telewhite-x64.zip"_q;
-		auto archive = QFile(zip);
-		const auto bytes = reply->readAll();
-		if (bytes.isEmpty()
-			|| !archive.open(QIODevice::WriteOnly)
-			|| archive.write(bytes) != bytes.size()) {
-			now.state = UpdateState::Failed;
-			UpdatesToast(u"Не удалось сохранить обновление"_q);
-			return;
-		}
-		archive.close();
-		InstallUpdate(folder, zip);
+	}, [] {
+		UpdatesFailed(u"Не удалось скачать контрольные суммы"_q);
 	});
 }
 
@@ -224,10 +307,17 @@ void OfferUpdate() {
 		return;
 	}
 	updates.offered = updates.sha;
+	const auto kind = updates.prerelease
+		? u"бета-сборка"_q
+		: u"новая сборка"_q;
 	strong->show(Ui::MakeConfirmBox({
-		.text = u"Вышла новая сборка Telewhite ("_q
+		.text = u"Вышла "_q
+			+ kind
+			+ u" Telewhite ("_q
 			+ updates.sha
-			+ u"). Обновить сейчас? Telewhite скачает её и перезапустится, чаты и настройки останутся на месте."_q,
+			+ u"). Обновить сейчас? Telewhite скачает её, проверит "
+			"SHA-256 и перезапустится, чаты и настройки останутся "
+			"на месте."_q,
 		.confirmed = [=](Fn<void()> close) {
 			DownloadUpdate();
 			close();
@@ -235,6 +325,20 @@ void OfferUpdate() {
 		.confirmText = u"Обновить"_q,
 		.cancelText = u"Позже"_q,
 	}));
+}
+
+// Stable: the latest release. Beta: the newest of the last ten.
+[[nodiscard]] QJsonObject PickRelease(const QJsonDocument &document) {
+	if (document.isObject()) {
+		return document.object();
+	}
+	for (const auto &entry : document.array()) {
+		const auto release = entry.toObject();
+		if (!release.value(u"draft"_q).toBool()) {
+			return release;
+		}
+	}
+	return QJsonObject();
 }
 
 void CheckUpdates(bool manual) {
@@ -245,8 +349,10 @@ void CheckUpdates(bool manual) {
 		return;
 	}
 	updates.state = UpdateState::Checking;
-	auto request = QNetworkRequest(QUrl(
-		u"https://api.github.com/repos/lucudar/telewhite-build/releases/tags/latest"_q));
+	const auto endpoint = UpdatesBeta()
+		? u"https://api.github.com/repos/lucudar/telewhite-build/releases?per_page=10"_q
+		: u"https://api.github.com/repos/lucudar/telewhite-build/releases/latest"_q;
+	auto request = QNetworkRequest(QUrl(endpoint));
 	request.setRawHeader("Accept", "application/vnd.github+json");
 	request.setRawHeader("User-Agent", "Telewhite");
 	const auto reply = UpdatesManager()->get(request);
@@ -260,16 +366,21 @@ void CheckUpdates(bool manual) {
 			}
 			return;
 		}
-		const auto object = QJsonDocument::fromJson(
-			reply->readAll()).object();
-		const auto name = object.value(u"name"_q).toString();
+		const auto release = PickRelease(
+			QJsonDocument::fromJson(reply->readAll()));
+		const auto name = release.value(u"name"_q).toString().trimmed();
 		const auto sha = name.section(QChar(' '), -1).trimmed();
 		auto url = QString();
-		for (const auto &entry : object.value(u"assets"_q).toArray()) {
+		auto sums = QString();
+		for (const auto &entry : release.value(u"assets"_q).toArray()) {
 			const auto asset = entry.toObject();
-			if (asset.value(u"name"_q).toString()
-				== u"Telewhite-x64.zip"_q) {
-				url = asset.value(u"browser_download_url"_q).toString();
+			const auto file = asset.value(u"name"_q).toString();
+			const auto link = asset.value(
+				u"browser_download_url"_q).toString();
+			if (file == QString::fromLatin1(kUpdatesArchive)) {
+				url = link;
+			} else if (file == QString::fromLatin1(kUpdatesSums)) {
+				sums = link;
 			}
 		}
 		if (sha.size() < 7 || url.isEmpty()) {
@@ -281,6 +392,8 @@ void CheckUpdates(bool manual) {
 		}
 		now.sha = sha;
 		now.url = url;
+		now.sums = sums;
+		now.prerelease = release.value(u"prerelease"_q).toBool();
 		const auto current = QString::fromLatin1(TELEWHITE_SOURCE_SHA);
 		if (current.isEmpty()
 			|| sha.startsWith(current)
@@ -288,6 +401,13 @@ void CheckUpdates(bool manual) {
 			now.state = UpdateState::Fresh;
 			if (manual) {
 				UpdatesToast(u"У вас последняя сборка Telewhite"_q);
+			}
+			return;
+		} else if (sums.isEmpty()) {
+			now.state = UpdateState::Failed;
+			if (manual) {
+				UpdatesToast(u"У этой сборки нет SHA256SUMS.txt, "
+					"скачайте установщик со страницы релизов"_q);
 			}
 			return;
 		}
@@ -343,6 +463,36 @@ void AddUpdatesRow(SectionBuilder &builder) {
 			u"update"_q,
 		},
 	});
+	const auto beta = builder.addButton({
+		.id = u"telewhite/updates-beta"_q,
+		.title = rpl::single(u"Бета-сборки"_q),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(UpdatesBeta()),
+		.keywords = {
+			u"бета"_q,
+			u"beta"_q,
+			u"обновление"_q,
+			u"предварительная"_q,
+		},
+	});
+	if (beta) {
+		beta->toggledChanges(
+		) | rpl::filter([](bool toggled) {
+			return (toggled != UpdatesBeta());
+		}) | rpl::on_next([=](bool toggled) {
+			SetUpdatesBeta(toggled);
+			if (controller) {
+				Updates().controller = base::make_weak(controller);
+			}
+			auto &updates = Updates();
+			const auto state = updates.state.current();
+			if (state != UpdateState::Checking
+				&& state != UpdateState::Downloading) {
+				updates.offered = QString();
+				CheckUpdates(true);
+			}
+		}, beta->lifetime());
+	}
 }
 
 // The main page: the journals first, then the groups, one column.
@@ -396,6 +546,7 @@ void SetupUpdates(not_null<Window::SessionController*> controller);''',
 #include "base/timer.h"
 #include "telewhite/telewhite_build_info.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
