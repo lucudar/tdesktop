@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QPainter>
 
 #include <algorithm>
+#include <cmath>
 
 namespace Telewhite {
 
@@ -31,7 +32,6 @@ namespace Telewhite {
 inline constexpr auto kIosActionHeight = 52;
 inline constexpr auto kIosActionCircle = 36;
 inline constexpr auto kIosActionTile = 72;
-inline constexpr auto kIosActionIconScale = 0.87;
 inline constexpr auto kIosRowInset = 23;
 inline constexpr auto kIosDividerOpacity = 0.3;
 
@@ -97,6 +97,63 @@ inline void IosProfileDivider(not_null<Ui::RpWidget*> row) {
 		line->setVisible((geometry.y() > 0) && (width > 0));
 		line->raise();
 	}, line->lifetime());
+}
+
+// Batch 48, the header while the profile is scrolled. As on iPhone the
+// userpic shrinks to the top above the name and fades out, the top edge
+// never cuts it, and the name with the status stay in the center.
+inline constexpr auto kIosUserpicMinScale = 0.25;
+inline constexpr auto kIosUserpicTopMargin = 4;
+inline constexpr auto kIosUserpicFadeFrom = 0.2;
+inline constexpr auto kIosUserpicFadeTill = 0.6;
+
+// The progress is 1 for the full header and 0 for the collapsed one,
+// at 1 the result is the place of the userpic in the full header.
+[[nodiscard]] inline QRect IosUserpicGeometry(
+		int width,
+		int fullSize,
+		int fullTop,
+		int titleTop,
+		int titleTopCollapsed,
+		double progress) {
+	const auto margin = std::min(
+		fullTop,
+		style::ConvertScale(kIosUserpicTopMargin));
+	const auto gapFull = std::max(titleTop - fullTop - fullSize, 0);
+	const auto gapMin = std::min(gapFull, style::ConvertScale(2));
+	const auto title = titleTopCollapsed
+		+ (titleTop - titleTopCollapsed) * progress;
+	const auto bottom = title - (gapMin + (gapFull - gapMin) * progress);
+	const auto wanted = fullSize
+		* (kIosUserpicMinScale + (1. - kIosUserpicMinScale) * progress);
+	const auto size = int(std::floor(std::clamp(
+		std::min(wanted, bottom - margin),
+		1.,
+		double(std::max(fullSize, 1)))));
+	const auto top = int(std::lround(bottom)) - size;
+	return QRect((width - size) / 2, top, size, size);
+}
+
+[[nodiscard]] inline double IosUserpicOpacity(double progress) {
+	return std::clamp(
+		(progress - kIosUserpicFadeFrom)
+			/ (kIosUserpicFadeTill - kIosUserpicFadeFrom),
+		0.,
+		1.);
+}
+
+// The left of the name or of the status of this width: the center of
+// the header, off its buttons on the left and on the right.
+[[nodiscard]] inline int IosCenteredLeft(
+		int width,
+		int content,
+		int mostLeft,
+		int reservedRight,
+		double progress) {
+	const auto left = int(std::lround(mostLeft * (1. - progress)));
+	return std::max(
+		std::min((width - content) / 2, width - reservedRight - content),
+		left);
 }
 
 } // namespace Telewhite
