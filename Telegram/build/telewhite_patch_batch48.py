@@ -9,7 +9,9 @@ messages stays inside its glass island. The icons of the round buttons
 in the profile header are sharp. The page of the glass profile goes on
 till the bottom of its layer, there was a white strip. The color of a
 profile (a profile color or the backdrop of a gift) goes on over the
-whole page, a toggle of its own, on by default.
+whole page, a toggle of its own, on by default. The header of the
+profile collapses as on iPhone: the userpic shrinks to the top and
+fades out, the name and the status stay in the center.
 See telewhite_patch.py for the format and docs/TELEWHITE_BATCH_48.md.
 '''
 import os
@@ -436,6 +438,98 @@ bool PaintProfileLayerBottom(
 
 bool GlassProfileShown() {''')
 
+# The header while the profile is scrolled: the userpic shrinks to the
+# top and fades out, the name and the status stay in the center.
+COLLAPSE = []
+_place(
+    COLLAPSE,
+    TOP_BAR,
+    r'''	const auto y = anim::interpolate(minY, maxY, progressCurrent);
+	return QRect(x, y, size, size);''',
+    r'''	const auto y = anim::interpolate(minY, maxY, progressCurrent);
+	if (Telewhite::IosProfileShown()) {
+		// Telewhite, batch 48: as on iPhone the userpic shrinks to the
+		// top above the name, the top edge doesn't cut it.
+		return Telewhite::IosUserpicGeometry(
+			width(),
+			fullSize,
+			maxY,
+			st::infoProfileTopBarTitleTop,
+			_st.titleWithSubtitlePosition.y(),
+			progressCurrent);
+	}
+	return QRect(x, y, size, size);''')
+_place(
+    COLLAPSE,
+    TOP_BAR,
+    r'''	if (clipBounds.intersects(geometry)) {
+		paintUserpic(p, geometry);
+		paintStoryOutline(p, geometry);
+	}''',
+    r'''	if (clipBounds.intersects(geometry)) {
+		// Telewhite, batch 48: the userpic fades out while it shrinks to
+		// the top, the outline of the stories has a fade of its own.
+		const auto telewhiteOpacity = Telewhite::IosProfileShown()
+			? Telewhite::IosUserpicOpacity(_progress.current())
+			: 1.;
+		if (telewhiteOpacity > 0.) {
+			p.setOpacity(telewhiteOpacity);
+			paintUserpic(p, geometry);
+			p.setOpacity(1.);
+		}
+		paintStoryOutline(p, geometry);
+	}''')
+_place(
+    COLLAPSE,
+    TOP_BAR,
+    r'''	auto titleLeft = anim::interpolate(
+		titleMostLeft,
+		(width() - totalElementsWidth) / 2,
+		progressCurrent);''',
+    r'''	auto titleLeft = anim::interpolate(
+		titleMostLeft,
+		(width() - totalElementsWidth) / 2,
+		progressCurrent);
+	if (Telewhite::IosProfileShown()) {
+		// Telewhite, batch 48: as on iPhone the name stays in the center
+		// while the header collapses, it only keeps off the buttons.
+		titleLeft = Telewhite::IosCenteredLeft(
+			width(),
+			totalElementsWidth,
+			titleMostLeft,
+			reservedRight,
+			progressCurrent);
+	}''')
+_place(
+    COLLAPSE,
+    TOP_BAR,
+    r'''	const auto statusLeft = anim::interpolate(
+		statusMostLeft(),
+		(width() - totalElementsWidth) / 2,
+		progressCurrent);''',
+    r'''	// Telewhite, batch 48: the status stays in the center as well, the
+	// rating and the "show" link fade out and leave its width.
+	const auto telewhiteShown = std::clamp(progressCurrent / 0.15, 0., 1.);
+	const auto telewhiteWidth = _status->width()
+		+ int((_starsRating ? _starsRating->width() : 0) * telewhiteShown)
+		+ (_showLastSeen->toggled()
+			? int(_showLastSeen->width() * progressCurrent)
+			: 0);
+	const auto statusLeft = Telewhite::IosProfileShown()
+		? Telewhite::IosCenteredLeft(
+			width(),
+			telewhiteWidth,
+			statusMostLeft(),
+			anim::interpolate(
+				0,
+				calculateRightButtonsWidth(),
+				1. - progressCurrent),
+			progressCurrent)
+		: anim::interpolate(
+			statusMostLeft(),
+			(width() - totalElementsWidth) / 2,
+			progressCurrent);''')
+
 FEATURES = [
     {
         'id': 'pin-line-island',
@@ -504,6 +598,13 @@ FEATURES = [
         'pieces': PROFILE,
     },
 ]
+
+if COLLAPSE:
+    FEATURES.append({
+        'id': 'profile-ios-collapse',
+        'title': 'the header of the profile collapses as on iPhone',
+        'pieces': COLLAPSE,
+    })
 
 _known = {feature['id'] for feature in telewhite_patch.FEATURES}
 telewhite_patch.FEATURES.extend(
