@@ -30,6 +30,7 @@ import telewhite_patch_batch43
 import telewhite_patch_batch44
 import telewhite_patch_batch45
 import telewhite_patch_batch46
+import telewhite_patch_batch47
 import telewhite_build_cache
 
 executePath = os.getcwd()
