@@ -14,10 +14,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rp_widget.h"
 #include "styles/style_basic.h"
 
+#include <QtCore/QVariant>
 #include <QtGui/QPainter>
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace Telewhite {
 
@@ -33,7 +35,12 @@ inline constexpr auto kIosActionHeight = 52;
 inline constexpr auto kIosActionCircle = 36;
 inline constexpr auto kIosActionTile = 72;
 inline constexpr auto kIosRowInset = 23;
+inline constexpr auto kIosDividerInset = 18;
 inline constexpr auto kIosDividerOpacity = 0.3;
+
+// The card of the glass profile sets this property, the value is the
+// margin of the card inside of its widget, see ProfileCard.
+inline constexpr auto kProfileCardProperty = "telewhiteProfileCard";
 
 [[nodiscard]] inline bool IosProfileShown() {
 	return GlassProfileShown() && Enabled(Mod::ProfileIos);
@@ -74,7 +81,9 @@ inline void IosProfileLabelFirst(not_null<Ui::VerticalLayout*> layout) {
 }
 
 // A thin line above a row of a card, hidden while the row is the first
-// one shown in its layout.
+// one shown in its layout. Batch 49: the lines of a card are of the same
+// length, they are counted from the card, the rows have paddings of
+// their own (a line was 5 px shorter at both ends in some of them).
 inline void IosProfileDivider(not_null<Ui::RpWidget*> row) {
 	if (!IosProfileShown()) {
 		return;
@@ -82,19 +91,41 @@ inline void IosProfileDivider(not_null<Ui::RpWidget*> row) {
 	const auto line = Ui::CreateChild<Ui::RpWidget>(row.get());
 	line->setAttribute(Qt::WA_TransparentForMouseEvents);
 	line->paintRequest() | rpl::on_next([=] {
-		auto color = st::windowSubTextFg->c;
-		color.setAlphaF(float(color.alphaF() * kIosDividerOpacity));
-		QPainter(line).fillRect(line->rect(), color);
+		auto left = style::ConvertScale(kIosRowInset);
+		auto right = line->width() - left;
+		for (auto card = line->parentWidget()
+			; card
+			; card = card->parentWidget()) {
+			const auto margin = card->property(kProfileCardProperty);
+			if (margin.isValid()) {
+				const auto inset = style::ConvertScale(kIosDividerInset);
+				const auto shift = line->mapTo(card, QPoint()).x()
+					- margin.toInt();
+				left = inset - shift;
+				right = card->width() - 2 * margin.toInt() - inset - shift;
+				break;
+			}
+		}
+		left = std::max(left, 0);
+		right = std::min(right, line->width());
+		if (right > left) {
+			auto color = st::windowSubTextFg->c;
+			color.setAlphaF(float(color.alphaF() * kIosDividerOpacity));
+			QPainter(line).fillRect(
+				left,
+				0,
+				right - left,
+				line->height(),
+				color);
+		}
 	}, line->lifetime());
 	row->geometryValue() | rpl::on_next([=](QRect geometry) {
-		const auto inset = style::ConvertScale(kIosRowInset);
-		const auto width = geometry.width() - 2 * inset;
 		line->setGeometry(
-			inset,
 			0,
-			std::max(width, 1),
+			0,
+			std::max(geometry.width(), 1),
 			std::max(style::ConvertScale(1), 1));
-		line->setVisible((geometry.y() > 0) && (width > 0));
+		line->setVisible(geometry.y() > 0);
 		line->raise();
 	}, line->lifetime());
 }
@@ -154,6 +185,46 @@ inline constexpr auto kIosUserpicFadeTill = 0.6;
 	return std::max(
 		std::min((width - content) / 2, width - reservedRight - content),
 		left);
+}
+
+// Batch 49, the gaps between the cards of the glass profile. A gap is
+// a row of the stack now, shown only between two shown cards with
+// nothing else shown between them. Before that a card kept the gap
+// inside: a hidden card below doubled it, and two cards with a hidden
+// label between them stuck together.
+inline constexpr auto kProfileCardGap = 8;
+inline constexpr auto kIosProfileCardGap = 12;
+
+[[nodiscard]] inline int ProfileCardGap() {
+	return style::ConvertScale(Enabled(Mod::ProfileIos)
+		? kIosProfileCardGap
+		: kProfileCardGap);
+}
+
+// The rows of a stack: which of them are shown, which are cards and
+// which are gaps. Sets what gaps are shown, the first one of a run of
+// hidden rows wins.
+inline void ProfileCardGapsShown(
+		std::vector<bool> &shown,
+		const std::vector<bool> &cards,
+		const std::vector<bool> &gaps) {
+	const auto count = int(shown.size());
+	if ((int(cards.size()) != count) || (int(gaps.size()) != count)) {
+		return;
+	}
+	const auto card = [&](int from, int step) {
+		for (auto i = from + step; (i >= 0) && (i < count); i += step) {
+			if (shown[i]) {
+				return bool(cards[i]);
+			}
+		}
+		return false;
+	};
+	for (auto i = 0; i != count; ++i) {
+		if (gaps[i]) {
+			shown[i] = card(i, -1) && card(i, 1);
+		}
+	}
 }
 
 } // namespace Telewhite
