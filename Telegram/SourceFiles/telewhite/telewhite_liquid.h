@@ -16,29 +16,37 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace Telewhite {
 
-// Liquid Glass, batch 44. The glass bends the light before it blurs it:
-// a lens along the rim shows the sharp backdrop squeezed to the edge,
-// the body is the frosted backdrop under a lifted tint, the rim has two
-// glints in the opposite corners. Qt only, so the widgets of ui/ and
-// a test outside of the app can include this file as is.
+// Liquid Glass. The glass bends the light before it blurs it: a lens
+// along the rim shows the backdrop squeezed to the edge, the body is the
+// frosted backdrop under a lifted tint, the rim has two glints in the
+// opposite corners. Qt only, so the widgets of ui/ and a test outside of
+// the app can include this file as is.
+//
+// Batch 45: the lens bends the frosted backdrop, not the sharp one, so
+// a text under a bar is never read through its rim, the rim has a bevel,
+// and a page (the profile) gets a soft backdrop made of a picture.
 
 struct LiquidLook {
 	double tint = 0.5; // The opacity of the body color.
 	double shine = 1.; // The gloss and the rim, 1 - as designed.
 	double lens = 1.; // The refraction along the rim, 0 - none.
+	double clear = 0.; // The share of the sharp backdrop in the lens.
 	double saturation = 1.35; // Of the backdrop under the glass.
 	bool dark = true;
 };
 
 // At 100% scale: the width of the lens, its largest shift, how much
-// the red and the blue are shifted apart and how sharp the rim is.
+// the red and the blue are shifted apart, the shift of the sharp share
+// and the strength of the bevel in the color levels.
 inline constexpr auto kLiquidBand = 14.;
-inline constexpr auto kLiquidShift = 7.;
+inline constexpr auto kLiquidShift = 20.;
 inline constexpr auto kLiquidDispersion = 0.14;
-inline constexpr auto kLiquidMix = 0.65;
+inline constexpr auto kLiquidClearShift = 7.;
+inline constexpr auto kLiquidBevel = 13.;
 
 // The body of the glass: the bar color lifted to the white, so
 // the glass is seen even over a pure black wallpaper.
@@ -134,6 +142,8 @@ struct LiquidEdge {
 		|| (frost.format() != QImage::Format_ARGB32_Premultiplied)) {
 		return QImage();
 	}
+	// The lens reads the frost as it was, the body is written over it.
+	const auto source = frost;
 	const auto ratio = double(frost.devicePixelRatio());
 	const auto width = frost.width();
 	const auto height = frost.height();
@@ -147,8 +157,18 @@ struct LiquidEdge {
 	const auto centerY = island.y() * ratio + halfHeight;
 	const auto corner = rounded * ratio;
 	const auto full = kLiquidBand * line * ratio;
-	const auto band = std::min(full, corner);
-	const auto reach = kLiquidShift * line * ratio * look.lens * band / full;
+	const auto band = std::min({
+		full,
+		corner,
+		0.6 * std::min(halfWidth, halfHeight) });
+	const auto scale = (full > 0.) ? (band / full) : 0.;
+	const auto reach = kLiquidShift * line * ratio * look.lens * scale;
+	const auto clearReach = kLiquidClearShift
+		* line
+		* ratio
+		* look.lens
+		* scale;
+	const auto clear = std::clamp(look.clear, 0., 1.);
 	const auto lens = (band >= 1.) && (reach > 0.);
 	const auto fromX = std::clamp(int(std::floor(centerX - halfWidth)), 0, width);
 	const auto tillX = std::clamp(int(std::ceil(centerX + halfWidth)), 0, width);
@@ -159,11 +179,14 @@ struct LiquidEdge {
 	const auto bodyRed = body.red() * tint;
 	const auto bodyGreen = body.green() * tint;
 	const auto bodyBlue = body.blue() * tint;
+	const auto bevel = kLiquidBevel * std::clamp(look.shine, 0., 2.);
 	const auto pack = [](double value) {
 		return quint32(std::clamp(int(value + 0.5), 0, 255));
 	};
-	const auto bits = sharp.constBits();
-	const auto stride = sharp.bytesPerLine();
+	const auto sharpBits = sharp.constBits();
+	const auto sharpStride = sharp.bytesPerLine();
+	const auto frostBits = source.constBits();
+	const auto frostStride = source.bytesPerLine();
 	for (auto y = fromY; y < tillY; ++y) {
 		const auto row = reinterpret_cast<quint32*>(frost.scanLine(y));
 		const auto py = y + 0.5 - centerY;
@@ -174,6 +197,7 @@ struct LiquidEdge {
 			auto red = double((pixel >> 16) & 0xFFU);
 			auto green = double((pixel >> 8) & 0xFFU);
 			auto blue = double(pixel & 0xFFU);
+			auto light = 0.;
 			if (lens && (nearY || (halfWidth - std::abs(px) < band))) {
 				const auto edge = LiquidEdgeAt(
 					px,
@@ -184,29 +208,53 @@ struct LiquidEdge {
 				if (edge.depth >= 0. && edge.depth < band) {
 					const auto left = 1. - edge.depth / band;
 					const auto bend = left * left;
-					const auto mix = kLiquidMix * bend;
 					const auto dx = edge.nx * reach * bend;
 					const auto dy = edge.ny * reach * bend;
-					const auto sample = [&](double scale, int shift) {
+					const auto bent = [&](double shifted, int shift) {
 						return LiquidChannel(
-							bits,
-							stride,
+							frostBits,
+							frostStride,
 							width,
 							height,
-							x + dx * scale,
-							y + dy * scale,
+							x + dx * shifted,
+							y + dy * shifted,
 							shift);
 					};
-					red += (sample(1. + kLiquidDispersion, 16) - red) * mix;
-					green += (sample(1., 8) - green) * mix;
-					blue += (sample(1. - kLiquidDispersion, 0) - blue) * mix;
+					red = bent(1. + kLiquidDispersion, 16);
+					green = bent(1., 8);
+					blue = bent(1. - kLiquidDispersion, 0);
+					if (clear > 0.) {
+						const auto cx = edge.nx * clearReach * bend;
+						const auto cy = edge.ny * clearReach * bend;
+						const auto seen = [&](int shift) {
+							return LiquidChannel(
+								sharpBits,
+								sharpStride,
+								width,
+								height,
+								x + cx,
+								y + cy,
+								shift);
+						};
+						const auto share = clear * bend;
+						red += (seen(16) - red) * share;
+						green += (seen(8) - green) * share;
+						blue += (seen(0) - blue) * share;
+					}
+					// The light comes from the top left corner.
+					light = -(edge.nx * 0.5 + edge.ny * 0.86) * bend * bevel;
 				}
 			}
 			const auto gray = red * 0.299 + green * 0.587 + blue * 0.114;
-			red = (gray + (red - gray) * look.saturation) * keep + bodyRed;
+			red = (gray + (red - gray) * look.saturation) * keep
+				+ bodyRed
+				+ light;
 			green = (gray + (green - gray) * look.saturation) * keep
-				+ bodyGreen;
-			blue = (gray + (blue - gray) * look.saturation) * keep + bodyBlue;
+				+ bodyGreen
+				+ light;
+			blue = (gray + (blue - gray) * look.saturation) * keep
+				+ bodyBlue
+				+ light;
 			row[x] = 0xFF000000U
 				| (pack(red) << 16)
 				| (pack(green) << 8)
@@ -325,6 +373,220 @@ inline void LiquidRim(
 	};
 	glint(shape.topLeft() + QPointF(rounded * 0.3, 0.));
 	glint(shape.bottomRight() - QPointF(rounded * 0.3, 0.));
+	p.restore();
+}
+
+// A box blur of an ARGB32_Premultiplied image, the edges are repeated.
+inline void LiquidBoxBlur(QImage &image, int radius, int passes) {
+	const auto width = image.width();
+	const auto height = image.height();
+	if (radius < 1
+		|| passes < 1
+		|| width < 2
+		|| height < 2
+		|| (image.format() != QImage::Format_ARGB32_Premultiplied)) {
+		return;
+	}
+	const auto window = 2 * radius + 1;
+	const auto side = std::max(width, height);
+	auto line = std::vector<quint32>(side);
+	const auto blur = [&](quint32 *data, int count, qsizetype step) {
+		const auto at = [&](int index) -> quint32& {
+			return *reinterpret_cast<quint32*>(
+				reinterpret_cast<uchar*>(data) + index * step);
+		};
+		for (auto i = 0; i != count; ++i) {
+			line[i] = at(i);
+		}
+		int sums[4] = { 0, 0, 0, 0 };
+		const auto add = [&](int index, int sign) {
+			const auto pixel = line[std::clamp(index, 0, count - 1)];
+			for (auto c = 0; c != 4; ++c) {
+				sums[c] += sign * int((pixel >> (8 * c)) & 0xFFU);
+			}
+		};
+		for (auto i = -radius; i <= radius; ++i) {
+			add(i, 1);
+		}
+		for (auto i = 0; i != count; ++i) {
+			auto pixel = quint32(0);
+			for (auto c = 0; c != 4; ++c) {
+				pixel |= quint32((sums[c] + window / 2) / window) << (8 * c);
+			}
+			at(i) = pixel;
+			add(i - radius, -1);
+			add(i + radius + 1, 1);
+		}
+	};
+	const auto stride = image.bytesPerLine();
+	const auto bits = image.bits();
+	for (auto pass = 0; pass != passes; ++pass) {
+		for (auto y = 0; y != height; ++y) {
+			blur(reinterpret_cast<quint32*>(bits + y * stride), width, 4);
+		}
+		for (auto x = 0; x != width; ++x) {
+			blur(reinterpret_cast<quint32*>(bits) + x, height, stride);
+		}
+	}
+}
+
+// The backdrop of a glass page made of a picture (the userpic in the
+// profile): the picture blurred until only its colors are left, more
+// saturated, never too bright for the texts of a dark theme and never
+// too dark for the texts of a light one, fading down. The size is of
+// the page in the widget pixels, the result is in the device pixels and
+// is painted over the page color.
+[[nodiscard]] inline QImage LiquidAmbient(
+		const QImage &picture,
+		QSize size,
+		double ratio,
+		bool dark) {
+	constexpr auto kSeed = 32;
+	constexpr auto kReduce = 6;
+	if (picture.isNull() || size.isEmpty() || ratio <= 0.) {
+		return QImage();
+	}
+	auto seed = QImage(kSeed, kSeed, QImage::Format_ARGB32_Premultiplied);
+	seed.fill(dark ? QColor(40, 40, 44) : QColor(220, 220, 226));
+	{
+		auto p = QPainter(&seed);
+		p.setRenderHint(QPainter::SmoothPixmapTransform);
+		p.drawImage(QRect(0, 0, kSeed, kSeed), picture);
+	}
+	LiquidBoxBlur(seed, 2, 2);
+
+	const auto width = std::clamp(size.width() / kReduce, 8, 400);
+	const auto height = std::clamp(size.height() / kReduce, 8, 600);
+	auto small = seed.scaled(
+		width,
+		height,
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	LiquidBoxBlur(small, std::max(std::min(width, height) / 14, 2), 2);
+
+	for (auto y = 0; y != height; ++y) {
+		const auto row = reinterpret_cast<quint32*>(small.scanLine(y));
+		const auto down = (height > 1) ? (y / double(height - 1)) : 0.;
+		const auto fading = (dark ? 0.62 : 0.6) * (1. - 0.45 * down);
+		for (auto x = 0; x != width; ++x) {
+			const auto pixel = row[x];
+			auto red = double((pixel >> 16) & 0xFFU) / 255.;
+			auto green = double((pixel >> 8) & 0xFFU) / 255.;
+			auto blue = double(pixel & 0xFFU) / 255.;
+			const auto gray = red * 0.299 + green * 0.587 + blue * 0.114;
+			const auto vivid = [&](double value) {
+				return std::clamp(gray + (value - gray) * 2.2, 0., 1.);
+			};
+			red = vivid(red);
+			green = vivid(green);
+			blue = vivid(blue);
+			// A gray picture gives a weak backdrop, a colorful one - a full.
+			const auto chroma = std::max({ red, green, blue })
+				- std::min({ red, green, blue });
+			const auto opacity = fading
+				* std::clamp(0.5 + 1.5 * chroma, 0.5, 1.);
+			const auto bright = red * 0.299 + green * 0.587 + blue * 0.114;
+			if (dark) {
+				const auto wanted = std::clamp(bright * 0.62, 0.07, 0.22);
+				const auto change = std::min(
+					wanted / std::max(bright, 0.04),
+					3.);
+				red = std::min(red * change, 1.);
+				green = std::min(green * change, 1.);
+				blue = std::min(blue * change, 1.);
+			} else {
+				const auto wanted = std::clamp(
+					0.74 + bright * 0.2,
+					0.74,
+					0.92);
+				if (bright < wanted) {
+					const auto mix = (wanted - bright)
+						/ std::max(1. - bright, 0.001);
+					red += (1. - red) * mix;
+					green += (1. - green) * mix;
+					blue += (1. - blue) * mix;
+				} else {
+					const auto change = wanted / bright;
+					red *= change;
+					green *= change;
+					blue *= change;
+				}
+			}
+			const auto channel = [&](double value) {
+				return quint32(std::clamp(
+					int(value * opacity * 255. + 0.5),
+					0,
+					255));
+			};
+			row[x] = (channel(1.) << 24)
+				| (channel(red) << 16)
+				| (channel(green) << 8)
+				| channel(blue);
+		}
+	}
+	auto result = small.scaled(
+		std::max(int(std::ceil(size.width() * ratio)), 1),
+		std::max(int(std::ceil(size.height() * ratio)), 1),
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation
+	).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	result.setDevicePixelRatio(ratio);
+	return result;
+}
+
+// The part of the page backdrop under a rect of a widget, the origin is
+// the top left corner of the widget in the page.
+inline void LiquidAmbientPaint(
+		QPainter &p,
+		const QImage &ambient,
+		QRect rect,
+		QPoint origin) {
+	if (ambient.isNull() || rect.isEmpty()) {
+		return;
+	}
+	const auto ratio = ambient.devicePixelRatio();
+	const auto from = rect.translated(origin);
+	p.drawImage(
+		QRectF(rect),
+		ambient,
+		QRectF(
+			from.x() * ratio,
+			from.y() * ratio,
+			from.width() * ratio,
+			from.height() * ratio));
+}
+
+// The backdrop seen through a card of the page that paints its content
+// itself: the colors of the backdrop are added to a dark card and are
+// multiplied with a light one, a thin veil lifts the body of the glass.
+inline void LiquidCardTint(
+		QPainter &p,
+		const QImage &ambient,
+		QRectF card,
+		double radius,
+		QPoint origin,
+		bool dark) {
+	if (card.isEmpty()) {
+		return;
+	}
+	auto shape = QPainterPath();
+	shape.addRoundedRect(card, radius, radius);
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setClipPath(shape);
+	if (!ambient.isNull()) {
+		p.setCompositionMode(dark
+			? QPainter::CompositionMode_Screen
+			: QPainter::CompositionMode_Multiply);
+		p.setOpacity(dark ? 1. : 0.7);
+		LiquidAmbientPaint(p, ambient, card.toAlignedRect(), origin);
+		p.setOpacity(1.);
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+	}
+	if (dark) {
+		p.fillPath(shape, QColor(255, 255, 255, 11));
+	}
 	p.restore();
 }
 
