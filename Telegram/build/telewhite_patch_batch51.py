@@ -252,6 +252,19 @@ _edit(
     r'''	profileBlur.about = u"За карточками стеклянного профиля лежит аватарка, размытая до цветных пятен, и карточки окрашиваются её цветами, как стекло. Работает вместе со «Стеклянным профилем»."_q;''',
     r'''	profileBlur.about = u"Цвет аватарки на\u00A0фоне стеклянного профиля. В\u00A0тёмной теме он\u00A0светится за\u00A0шапкой, как цвет профиля в\u00A0Telegram для iPhone, и\u00A0уходит вверх вместе с\u00A0ней при прокрутке; карточки остаются тёмными, их\u00A0содержимое не\u00A0перекрашивается. В\u00A0светлой теме за\u00A0всей страницей лежат мягкие цветные пятна, карточки слегка окрашиваются ими. Работает вместе со\u00A0«Стеклянным профилем»."_q;''')
 
+# The build 63 of the batch 50 failed in this file: the rows of the
+# translation settings use LanguageId by value, the headers of the boxes
+# only declare it.
+_edit(
+    SETTINGS,
+    r'''#include "boxes/translate_box.h"
+#include "ui/boxes/choose_font_box.h"
+#include "ui/boxes/choose_language_box.h"''',
+    r'''#include "boxes/translate_box.h"
+#include "spellcheck/spellcheck_types.h"
+#include "ui/boxes/choose_font_box.h"
+#include "ui/boxes/choose_language_box.h"''')
+
 FEATURES = [
     {
         'id': 'profile-blur-header',
