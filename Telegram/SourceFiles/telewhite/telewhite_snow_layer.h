@@ -10,12 +10,22 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // window over the main one and is drawn by its own thread. The main
 // thread only moves that window together with the main one, a frame of
 // the snow costs it nothing whatever the density and the speed are.
+//
+// Batch 67: a frame was made after a plain wait of 33 ms, that wait is
+// rounded up by the system to 47 ms when nothing asks for an exact
+// clock: 21-30 frames a second came out. The frames are paced by an
+// exact timer now and follow the rate of the screen: 60 a second on
+// the screens of 60, 120 and 240 Hz, 72 on 144 Hz.
 
 #include <QtCore/QtGlobal>
 
 #ifdef Q_OS_WIN
 
 #include <windows.h>
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 
 #include <algorithm>
 #include <atomic>
@@ -334,44 +344,116 @@ private:
 		}
 	}
 
+	// The time of a frame in milliseconds: every frame of the screen
+	// or every second, third and so on, not more than 75 a second.
+	[[nodiscard]] static double FramePeriod(HWND owner) {
+		auto rate = 60;
+		const auto monitor = MonitorFromWindow(
+			owner,
+			MONITOR_DEFAULTTONEAREST);
+		auto info = MONITORINFOEXW();
+		info.cbSize = static_cast<DWORD>(sizeof(info));
+		auto mode = DEVMODEW();
+		mode.dmSize = static_cast<WORD>(sizeof(mode));
+		if (monitor
+			&& GetMonitorInfoW(monitor, &info)
+			&& EnumDisplaySettingsW(
+				info.szDevice,
+				ENUM_CURRENT_SETTINGS,
+				&mode)
+			&& (mode.dmDisplayFrequency > 1)) {
+			rate = int(mode.dmDisplayFrequency);
+		}
+		rate = std::clamp(rate, 30, 480);
+		const auto each = (rate + 74) / 75;
+		return (1000. * each) / rate;
+	}
+
+	// Waits for the time in milliseconds or for the stop, true when
+	// it is the stop.
+	[[nodiscard]] bool pause(HANDLE timer, double delay) const {
+		if (delay < 0.5) {
+			return WaitForSingleObject(_wake, 0) != WAIT_TIMEOUT;
+		} else if (timer) {
+			auto due = LARGE_INTEGER();
+			due.QuadPart = -static_cast<LONGLONG>(delay * 10000.);
+			if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+				const HANDLE handles[2] = { _wake, timer };
+				const auto result = WaitForMultipleObjects(
+					2,
+					handles,
+					FALSE,
+					static_cast<DWORD>(delay) + 200);
+				return (result != (WAIT_OBJECT_0 + 1))
+					&& (result != WAIT_TIMEOUT);
+			}
+		}
+		return WaitForSingleObject(
+			_wake,
+			static_cast<DWORD>(delay + 0.5)) != WAIT_TIMEOUT;
+	}
+
 	void run() {
 		using Clock = std::chrono::steady_clock;
-		constexpr auto kFrame = 33;
 		static constexpr double kPerMegapixel[] = { 45., 90., 160., 260. };
 		static constexpr int kMaxCount[] = { 120, 220, 380, 600 };
 		static constexpr double kSpeeds[] = { 0.5, 1., 1.6, 2.4 };
+		// The least time between two frames and the wait while the
+		// window is not seen, in milliseconds.
+		constexpr auto kRest = 4.;
+		constexpr auto kIdle = 100.;
 
 		auto canvas = Canvas();
 		canvas.dc = CreateCompatibleDC(nullptr);
 		if (!canvas.dc) {
 			return;
 		}
+		// A plain wait is rounded up to 15.6 ms, this timer is exact.
+		// An old system has no such timer: the plain wait is left.
+		const auto timer = CreateWaitableTimerExW(
+			nullptr,
+			nullptr,
+			CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+			TIMER_ALL_ACCESS);
+		const auto zero = Clock::now();
+		const auto now = [&] {
+			return std::chrono::duration<double, std::milli>(
+				Clock::now() - zero).count();
+		};
 		auto random = std::mt19937(std::random_device()());
 		auto flakes = std::vector<Flake>();
 		auto drawn = std::vector<RECT>();
-		auto last = Clock::now();
-		auto wait = DWORD(kFrame);
-		while (WaitForSingleObject(_wake, wait) == WAIT_TIMEOUT) {
-			const auto started = Clock::now();
-			wait = DWORD(kFrame);
+		auto period = 1000. / 60.;
+		auto measured = -10000.;
+		auto last = now();
+		auto next = last;
+		while (!pause(timer, next - now())) {
+			const auto started = now();
+			if (started - measured > 2000.) {
+				measured = started;
+				period = FramePeriod(_owner);
+			}
 			auto rect = RECT();
 			if (!IsWindow(_owner)
 				|| !IsWindowVisible(_window)
 				|| IsIconic(_owner)
 				|| !GetWindowRect(_window, &rect)) {
 				last = started;
+				next = started + kIdle;
 				continue;
 			}
 			const auto width = int(rect.right - rect.left);
 			const auto height = int(rect.bottom - rect.top);
 			if (width < 8 || height < 8) {
 				last = started;
+				next = started + kIdle;
 				continue;
 			}
 			if ((width != canvas.width) || (height != canvas.height)) {
 				drawn.clear();
 				if (!Resize(canvas, width, height)) {
 					last = started;
+					next = started + kIdle;
 					continue;
 				}
 			}
@@ -396,9 +478,7 @@ private:
 					height,
 					true);
 			}
-			const auto passed = std::chrono::duration<double>(
-				started - last).count();
-			const auto dt = std::clamp(passed, 0., 0.1);
+			const auto dt = std::clamp((started - last) / 1000., 0., 0.1);
 			last = started;
 
 			for (const auto &place : drawn) {
@@ -435,9 +515,17 @@ private:
 				&blend,
 				ULW_ALPHA);
 
-			const auto spent = std::chrono::duration_cast<
-				std::chrono::milliseconds>(Clock::now() - started).count();
-			wait = DWORD(std::clamp(int(kFrame - spent), 4, kFrame));
+			// The next frame is a whole period after the planned time
+			// of this one: the frames keep their place between the
+			// frames of the screen. A late frame is not caught up.
+			next += period;
+			const auto finished = now();
+			if (next < finished + kRest) {
+				next = finished + kRest;
+			}
+		}
+		if (timer) {
+			CloseHandle(timer);
 		}
 		Free(canvas);
 		DeleteDC(canvas.dc);
