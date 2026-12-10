@@ -51,6 +51,7 @@ import telewhite_patch_batch63
 import telewhite_patch_batch64
 import telewhite_patch_batch65
 import telewhite_patch_batch66
+import telewhite_patch_batch67
 import telewhite_build_cache
 
 executePath = os.getcwd()
