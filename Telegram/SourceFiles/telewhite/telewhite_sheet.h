@@ -1,0 +1,301 @@
+/*
+This file is part of Telewhite, a fork of Telegram Desktop.
+
+For license and copyright information please follow this link:
+https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+*/
+#pragma once
+
+#include "telewhite_liquid.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QVariant>
+#include <QtGui/QColor>
+#include <QtGui/QImage>
+#include <QtGui/QLinearGradient>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtWidgets/QWidget>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace Telewhite {
+
+// Batch 53, the sheets. A layer of the window (the main menu, a box,
+// the settings) lies over a frosted copy of the window, the main menu
+// is a glass sheet cut out of that copy, the emoji panel and a toast
+// are made of the same soft material.
+//
+// Qt only: lib_ui includes this file by a relative path. It can't see
+// the mods, so the state is read from the application property that
+// SetGlassUiEnabled() keeps, and the frost of a window is passed to
+// the main menu in a property of that window.
+
+// At 100% scale: the gap between the main menu and the window, the
+// rounding of the menu and of a panel.
+inline constexpr auto kSheetSkip = 8;
+inline constexpr auto kSheetRadius = 18.;
+inline constexpr auto kSheetPanelRadius = 14;
+
+// The frost of a window, a QImage, set by its stack of the layers.
+inline constexpr auto kSheetFrostProperty = "telewhiteSheetFrost";
+// The stack of the layers of a main window is marked by the window.
+inline constexpr auto kSheetStackProperty = "telewhiteSheets";
+// A glass sheet marks itself and counts itself in the application,
+// the rows inside of it paint no background of their own.
+inline constexpr auto kSheetWidgetProperty = "telewhiteGlassSheet";
+inline constexpr auto kSheetCountProperty = "telewhiteGlassSheets";
+
+[[nodiscard]] inline bool SheetGlassEnabled() {
+	const auto app = QCoreApplication::instance();
+	return app && app->property("telewhiteGlassMenus").toBool();
+}
+
+// A glass sheet is created or destroyed.
+inline void GlassSheetCount(int delta) {
+	if (const auto app = QCoreApplication::instance()) {
+		const auto now = app->property(kSheetCountProperty).toInt();
+		app->setProperty(kSheetCountProperty, std::max(now + delta, 0));
+	}
+}
+
+// Whether the widget lies inside of a glass sheet: its rows paint no
+// background of their own. Almost always there are no sheets at all.
+[[nodiscard]] inline bool InsideGlassSheet(const QWidget *widget) {
+	const auto app = QCoreApplication::instance();
+	if (!app || app->property(kSheetCountProperty).toInt() <= 0) {
+		return false;
+	}
+	for (auto parent = widget; parent; parent = parent->parentWidget()) {
+		if (parent->property(kSheetWidgetProperty).toBool()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A reduced copy of a 32 bit image: a pixel is the average of a 4x4 grid
+// of the taps of its block, the copy is blurred after that anyway.
+[[nodiscard]] inline QImage SheetShrink(const QImage &image, QSize size) {
+	const auto width = size.width();
+	const auto height = size.height();
+	auto result = QImage(size, QImage::Format_ARGB32_Premultiplied);
+	if (image.isNull() || width <= 0 || height <= 0) {
+		return result;
+	}
+	const auto taps = 4;
+	const auto kx = double(image.width()) / (width * taps);
+	const auto ky = double(image.height()) / (height * taps);
+	auto columns = std::vector<int>(size_t(width * taps));
+	for (auto i = 0; i != width * taps; ++i) {
+		columns[size_t(i)] = std::min(
+			int((i + 0.5) * kx),
+			image.width() - 1);
+	}
+	for (auto y = 0; y != height; ++y) {
+		const quint32 *lines[4] = { nullptr, nullptr, nullptr, nullptr };
+		for (auto j = 0; j != taps; ++j) {
+			const auto from = std::min(
+				int((y * taps + j + 0.5) * ky),
+				image.height() - 1);
+			lines[j] = reinterpret_cast<const quint32*>(
+				image.constScanLine(from));
+		}
+		const auto row = reinterpret_cast<quint32*>(result.scanLine(y));
+		for (auto x = 0; x != width; ++x) {
+			const auto column = columns.data() + (x * taps);
+			auto red = quint32(0);
+			auto green = quint32(0);
+			auto blue = quint32(0);
+			for (auto j = 0; j != taps; ++j) {
+				for (auto i = 0; i != taps; ++i) {
+					const auto value = lines[j][column[i]];
+					red += (value >> 16) & 0xFFU;
+					green += (value >> 8) & 0xFFU;
+					blue += value & 0xFFU;
+				}
+			}
+			row[x] = 0xFF000000U
+				| ((red / 16U) << 16)
+				| ((green / 16U) << 8)
+				| (blue / 16U);
+		}
+	}
+	return result;
+}
+
+// The frosted copy of a grab of a window: scaled down, blurred and
+// scaled back, of the same size and with the same pixel ratio. The
+// larger is the factor, the stronger is the blur: 8 for a window under
+// a layer, 4 for a part of a chat under a panel.
+[[nodiscard]] inline QImage SheetFrost(const QImage &body, int factor = 8) {
+	if (body.width() < 32 || body.height() < 32) {
+		return QImage();
+	}
+	const auto source = (body.format() == QImage::Format_ARGB32_Premultiplied
+		|| body.format() == QImage::Format_RGB32)
+		? body
+		: body.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	const auto ratio = body.devicePixelRatio();
+	const auto reduce = std::max(int(std::lround(factor * ratio)), 2);
+	auto reduced = SheetShrink(source, QSize(
+		std::max(source.width() / reduce, 8),
+		std::max(source.height() / reduce, 8)));
+	LiquidBoxBlur(reduced, 2, 2);
+	auto result = reduced.scaled(
+		source.size(),
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation);
+	if (result.format() != QImage::Format_ARGB32_Premultiplied) {
+		result = result.convertToFormat(
+			QImage::Format_ARGB32_Premultiplied);
+	}
+	result.setDevicePixelRatio(ratio);
+	return result;
+}
+
+// The glass of a sheet over the frosted window. The sheet lies at
+// "geometry" in a window of the size "window", both in the logical
+// pixels, the frost may be of an older size of the window. Without
+// a frost the sheet is solid.
+[[nodiscard]] inline QImage SheetGlass(
+		const QImage &frost,
+		QRect geometry,
+		QSize window,
+		double ratio,
+		double radius,
+		QColor body,
+		bool dark,
+		double line) {
+	const auto size = QSize(
+		int(std::ceil(geometry.width() * ratio)),
+		int(std::ceil(geometry.height() * ratio)));
+	if (size.isEmpty()) {
+		return QImage();
+	}
+	auto back = QImage(size, QImage::Format_ARGB32_Premultiplied);
+	back.setDevicePixelRatio(ratio);
+	back.fill(QColor(body.red(), body.green(), body.blue()));
+	const auto frosted = !frost.isNull() && !window.isEmpty();
+	if (frosted) {
+		const auto kx = double(frost.width()) / window.width();
+		const auto ky = double(frost.height()) / window.height();
+		auto p = QPainter(&back);
+		p.setRenderHint(QPainter::SmoothPixmapTransform);
+		p.drawImage(
+			QRectF(0., 0., geometry.width(), geometry.height()),
+			frost,
+			QRectF(
+				geometry.x() * kx,
+				geometry.y() * ky,
+				geometry.width() * kx,
+				geometry.height() * ky));
+	}
+	auto look = LiquidLook();
+	look.dark = dark;
+	look.tint = frosted ? (dark ? 0.62 : 0.76) : 1.;
+	look.saturation = 1.3;
+	const auto island = QRectF(
+		0.,
+		0.,
+		geometry.width(),
+		geometry.height());
+	auto result = LiquidBody(
+		back,
+		back,
+		island,
+		radius,
+		LiquidBodyColor(body, dark),
+		look,
+		line);
+	if (result.isNull()) {
+		return back;
+	}
+	{
+		// The painter is gone before the image is returned.
+		auto p = QPainter(&result);
+		LiquidRim(p, island, radius, look, line);
+	}
+	return result;
+}
+
+// A soft panel (the emoji panel): the tint and the gloss over the
+// frosted wallpaper that is painted already, the corners are cut and
+// the rim is painted last. The painter is of an ARGB32_Premultiplied
+// image, the rect is the whole panel.
+inline void SheetPanel(
+		QPainter &p,
+		QRectF rect,
+		double radius,
+		QColor body,
+		LiquidLook look,
+		bool frosted,
+		double line) {
+	if (rect.isEmpty()) {
+		return;
+	}
+	const auto lifted = LiquidBodyColor(body, look.dark);
+	const auto opacity = frosted ? std::clamp(look.tint, 0., 1.) : 1.;
+	const auto alpha = [&](int value) {
+		return std::clamp(int(value * look.shine), 0, 255);
+	};
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	p.fillRect(rect, QColor(
+		lifted.red(),
+		lifted.green(),
+		lifted.blue(),
+		std::clamp(int(opacity * 255. + 0.5), 0, 255)));
+	auto gloss = QLinearGradient(rect.topLeft(), rect.bottomLeft());
+	gloss.setColorAt(0., QColor(255, 255, 255, alpha(look.dark ? 12 : 34)));
+	gloss.setColorAt(0.4, QColor(255, 255, 255, 0));
+	gloss.setColorAt(1., QColor(255, 255, 255, 0));
+	p.fillRect(rect, QBrush(gloss));
+
+	// Only the pixels under a painted shape are changed, so the corners
+	// are cut by the area around the panel, not by the panel itself.
+	auto around = QPainterPath();
+	around.setFillRule(Qt::OddEvenFill);
+	around.addRect(rect.adjusted(-1., -1., 1., 1.));
+	around.addRoundedRect(rect, radius, radius);
+	p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+	p.fillPath(around, QColor(0, 0, 0));
+	p.restore();
+	LiquidRim(p, rect, radius, look, line);
+}
+
+// A toast: a capsule of the lifted color with the rim of the glass.
+inline void SheetToast(QPainter &p, QRectF rect, QColor body, double line) {
+	if (rect.isEmpty()) {
+		return;
+	}
+	const auto radius = std::min(rect.height() / 2., 22. * line);
+	const auto lifted = LiquidBodyColor(body, true);
+	auto look = LiquidLook();
+	look.dark = true;
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QColor(
+		lifted.red(),
+		lifted.green(),
+		lifted.blue(),
+		body.alpha()));
+	p.drawRoundedRect(rect, radius, radius);
+	p.restore();
+	LiquidRim(p, rect, radius, look, line);
+}
+
+// A row of a glass sheet under the cursor: a rounded capsule.
+[[nodiscard]] inline QPainterPath SheetRowCapsule(QRectF row, double line) {
+	auto result = QPainterPath();
+	result.addRoundedRect(
+		row.adjusted(8. * line, line, -8. * line, -line),
+		10. * line,
+		10. * line);
+	return result;
+}
+
+} // namespace Telewhite

@@ -196,9 +196,10 @@ bool ManageAppLink(
 		}
 		return false;
 	}
+	// Telewhite: own name, the Telegram.lnk of the official app stays.
 	const auto lnk = QString::fromWCharArray(startupFolder)
 		+ '\\'
-		+ AppFile.utf16()
+		+ u"Telewhite"_q
 		+ u".lnk"_q;
 	if (!create) {
 		QFile::remove(lnk);
@@ -251,7 +252,8 @@ QString psAppDataPath() {
 #ifdef OS_WIN_STORE
 		return appData.absolutePath() + u"/Telegram Desktop UWP/"_q;
 #else // OS_WIN_STORE
-		return appData.absolutePath() + u"/Telegram Desktop/"_q;
+		// Telewhite: never share the data folder of the official app.
+		return appData.absolutePath() + u"/Telewhite/"_q;
 #endif // OS_WIN_STORE
 	}
 	return QString();
@@ -485,8 +487,8 @@ void AutostartToggle(bool enabled, Fn<void(bool)> done) {
 		silent,
 		FOLDERID_Startup,
 		L"-autostart",
-		L"Telegram autorun link.\n"
-		"You can disable autorun in Telegram settings.");
+		L"Telewhite autorun link.\n"
+		"You can disable autorun in Telewhite settings.");
 	if (done) {
 		done(enabled && success);
 	}
@@ -801,8 +803,8 @@ void psSendToMenu(bool send, bool silent) {
 		silent,
 		FOLDERID_SendTo,
 		L"--",
-		L"Telegram send to link.\n"
-		"You can disable send to menu item in Telegram settings.");
+		L"Telewhite send to link.\n"
+		"You can disable send to menu item in Telewhite settings.");
 }
 
 // Stub while we still support Windows 7.

@@ -387,9 +387,10 @@ MainMenu::MainMenu(
 
 	parentResized();
 
+	// Telewhite: the name and the releases of the fork, not of Telegram.
 	_telegram->setMarkedText(tr::link(
-		u"Telegram Desktop"_q,
-		u"https://desktop.telegram.org"_q));
+		u"Telewhite"_q,
+		u"https://github.com/lucudar/telewhite-build"_q));
 	_telegram->setLinksTrusted();
 	// The canary version is too long for the "Version {version}" form.
 	_version->setMarkedText(
@@ -407,7 +408,8 @@ MainMenu::MainMenu(
 		.append(tr::link(tr::lng_menu_about(tr::now), 2))); // Link 2.
 	_version->setLink(
 		1,
-		std::make_shared<UrlClickHandler>(Core::App().changelogLink()));
+		std::make_shared<UrlClickHandler>(
+			u"https://github.com/lucudar/telewhite-build/releases"_q));
 	_version->setLink(
 		2,
 		std::make_shared<LambdaClickHandler>([=] {

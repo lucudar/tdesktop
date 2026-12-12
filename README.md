@@ -1,14 +1,35 @@
-# [Telegram Desktop][telegram_desktop] – Official Messenger
+# Telewhite — неофициальный клиент Telegram для Windows
 
-This is the complete source code and the build instructions for the official [Telegram][telegram] messenger desktop client, based on the [Telegram API][telegram_api] and the [MTProto][telegram_proto] secure protocol.
+**Telewhite** — неофициальный форк [Telegram Desktop](https://github.com/telegramdesktop/tdesktop) для Windows x64: режим призрака, сохранение удалённых и изменённых сообщений, безлимитные локальные закрепы, стеклянный интерфейс, свои темы и другие моды. Проект не связан с Telegram и не одобрен им; название и логотип Telegram принадлежат их владельцам, у Telewhite своя иконка.
 
-[![Version](https://badge.fury.io/gh/telegramdesktop%2Ftdesktop.svg)](https://github.com/telegramdesktop/tdesktop/releases)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Windows./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/MacOS./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Linux./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Built with Depot](https://img.shields.io/badge/Built%20with-Depot.dev-46A75A)](https://depot.dev)
+*Telewhite is an unofficial fork of Telegram Desktop for Windows x64. It is not affiliated with or endorsed by Telegram.*
 
-[![Preview of Telegram Desktop][preview_image]][preview_image_url]
+## Установка
+
+- **Установщик** `Telewhite-setup-x64.exe` со страницы [релизов](https://github.com/lucudar/telewhite-build/releases/latest): ставится для текущего пользователя без прав администратора в `%LOCALAPPDATA%\Programs\Telewhite`, добавляет ярлык в «Пуск» и удаляется через «Приложения».
+- **Портативная версия** — `Telewhite-x64.zip` из того же релиза: данные лежат рядом с exe.
+- **Одной командой** в PowerShell: `irm https://raw.githubusercontent.com/lucudar/telewhite-build/main/install.ps1 | iex` (скачивает установщик и сверяет его SHA-256).
+- Контрольные суммы — `SHA256SUMS.txt` в каждом релизе. Обновления приходят внутри клиента: Настройки → Telewhite → «Обновления Telewhite», там же переключатель «Бета-сборки».
+
+Подробнее о каналах, переходе со старых сборок и удалении — в [README сборок](https://github.com/lucudar/telewhite-build#readme).
+
+## Документация
+
+- [Каталог функций](docs/TELEWHITE_FEATURES.md) — что умеет Telewhite и где это включить.
+- [Дизайн](docs/TELEWHITE_DESIGN.md) — палитры, стекло, правила оформления.
+- [Заметки форка](docs/FORK_NOTES.md) — как устроены сборка, патчи и обновление апстрима.
+
+## Исходный код и сборка
+
+Ветка `dev` — исходники стабильных сборок. В заметках к каждому релизу и в окне «О программе» есть ссылка на точный коммит, из которого собран exe. Сборка идёт в GitHub Actions репозитория [lucudar/telewhite-build](https://github.com/lucudar/telewhite-build); локально — по [инструкции для Windows][win] апстрима, `configure.py` сам применяет патчи Telewhite (`Telegram/build/telewhite_patch*.py`, проверка — `python Telegram/build/telewhite_check.py`).
+
+## Лицензия
+
+Как и Telegram Desktop, Telewhite распространяется по лицензии GNU GPL v3 с исключением для OpenSSL: [LICENSE][license], [LEGAL](LEGAL). Ниже — README оригинального Telegram Desktop.
+
+---
+
+## Telegram Desktop (оригинальный README)
 
 The source code is published under GPLv3 with OpenSSL exception, the license is available [here][license].
 

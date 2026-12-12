@@ -17,6 +17,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 # is skipped as a whole and the build goes on without it. An already
 # applied piece counts as found, so running the script twice is safe.
 #
+# With TELEWHITE_STRICT=1 in the environment (the CI of telewhite-build
+# sets it) a skipped feature fails the build instead: a green build has
+# every feature. build/telewhite_check.py runs the same check early, in
+# seconds, before the libraries and the compiler.
+#
 #   python telewhite_patch.py [--root <repository>] [--check]
 
 import os
@@ -787,6 +792,10 @@ def touch(root, paths):
             os.utime(full, None)
 
 
+def strict():
+    return os.environ.get('TELEWHITE_STRICT', '').strip() not in ('', '0')
+
+
 def run(root, check=False):
     sources = {}
     lines = []
@@ -795,8 +804,9 @@ def run(root, check=False):
         problem = apply_feature(root, feature, sources)
         if problem:
             lines.append(f'- {feature["id"]}: skipped, {problem}')
+            level = 'error' if strict() else 'warning'
             print(
-                f'::warning title=Telewhite patch skipped::'
+                f'::{level} title=Telewhite patch skipped::'
                 f'{feature["id"]} ({feature["title"]}): {problem}')
         else:
             applied += 1
@@ -835,9 +845,19 @@ def run(root, check=False):
 
 def apply_all(root):
     try:
-        run(root)
+        ok = run(root)
     except Exception as error:
+        if strict():
+            print(f'::error title=Telewhite patches failed::{error}')
+            raise
         print(f'::warning title=Telewhite patches failed::{error}')
+        return
+    if not ok and strict():
+        print(
+            '::error title=Telewhite patches::Some features are skipped, '
+            'TELEWHITE_STRICT=1 does not allow a build without them. '
+            'Fix the pieces listed above for the new upstream code.')
+        sys.exit(1)
 
 
 if __name__ == '__main__':
