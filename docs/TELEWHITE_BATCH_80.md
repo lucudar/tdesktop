@@ -33,7 +33,7 @@
 
 - `Telegram/SourceFiles/telewhite/telewhite_clone.h`, `telewhite_clone.cpp` (новые)
 - `Telegram/build/telewhite_patch_batch80.py` (новый): файлы в `CMakeLists.txt`, пункт меню в `window_peer_menu.cpp`
-- `Telegram/configure.py`, `Telegram/build/telewhite_check.py` (импорт батча)
+- `Telegram/configure.py` (импорт батча)
 
 ## Проверено
 
