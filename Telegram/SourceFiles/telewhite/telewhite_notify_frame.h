@@ -6,8 +6,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "telewhite_live.h"
 #include "telewhite_sheet.h"
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QEvent>
 #include <QtCore/QMetaObject>
 #include <QtCore/QObject>
@@ -17,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPixmap>
 #include <QtGui/QScreen>
+#include <QtWidgets/QApplication>
 
 #include <functional>
 
@@ -58,6 +61,94 @@ struct NotifyFrameStyle {
 		: QColor(0, 0, 0, 12);
 }
 
+// Batch 77: the picture of the screen took 20-40 ms of the main thread
+// for every notification (267 events, 5.5 s in two days of b89, the
+// BitBlt of the screen waits for the compositor). Now it is taken from
+// the picture of the active main window when the notification lies
+// over it, that costs nothing. Otherwise one picture of the screen is
+// taken for the column of the notifications and kept for a while: the
+// next notifications in that column are cut out of it.
+inline constexpr auto kNotifyGrabKeep = qint64(20000);
+inline constexpr auto kNotifyGrabColumn = 4;
+
+struct NotifyGrabCache {
+	QRect area;
+	QImage image;
+	qint64 taken = 0;
+};
+
+[[nodiscard]] inline NotifyGrabCache &NotifyGrabbed() {
+	static auto result = NotifyGrabCache();
+	return result;
+}
+
+[[nodiscard]] inline qint64 NotifyGrabNow() {
+	static auto timer = QElapsedTimer();
+	if (!timer.isValid()) {
+		timer.start();
+	}
+	return timer.elapsed();
+}
+
+// A part of a picture of "area", the picture may have more pixels.
+[[nodiscard]] inline QImage NotifyGrabPart(
+		const QImage &image,
+		QRect area,
+		QRect place) {
+	if (image.isNull() || area.isEmpty() || !area.contains(place)) {
+		return QImage();
+	}
+	const auto kx = double(image.width()) / area.width();
+	const auto ky = double(image.height()) / area.height();
+	const auto part = QRect(
+		int(std::lround((place.x() - area.x()) * kx)),
+		int(std::lround((place.y() - area.y()) * ky)),
+		int(std::lround(place.width() * kx)),
+		int(std::lround(place.height() * ky))
+	).intersected(image.rect());
+	if (part.isEmpty()) {
+		return QImage();
+	}
+	auto result = image.copy(part);
+	result.setDevicePixelRatio(1.);
+	return result;
+}
+
+// What the active main window of Telewhite shows at the place, if the
+// whole place lies over it.
+[[nodiscard]] inline QImage NotifyFromWindow(
+		const QWidget *notification,
+		QRect place) {
+	if (QGuiApplication::applicationState() != Qt::ApplicationActive) {
+		return QImage();
+	}
+	for (const auto top : QApplication::topLevelWidgets()) {
+		if (top == notification
+			|| !PerfWatched(top)
+			|| !top->isVisible()
+			|| top->isMinimized()
+			|| !top->isActiveWindow()) {
+			continue;
+		}
+		const auto origin = top->mapToGlobal(QPoint());
+		if (!QRect(origin, top->size()).contains(place)) {
+			continue;
+		}
+		const auto view = LiveStoreView(
+			top,
+			QRect(place.topLeft() - origin, place.size()));
+		if (view.isNull()) {
+			continue;
+		}
+		// The view shares the pixels of the window, a copy is kept.
+		auto result = view.copy().convertToFormat(
+			QImage::Format_ARGB32_Premultiplied);
+		result.setDevicePixelRatio(1.);
+		return result;
+	}
+	return QImage();
+}
+
 // What is on the screen at the place of a window that is not shown yet,
 // in the pixels of the screen.
 [[nodiscard]] inline QImage NotifyGrab(const QWidget *window) {
@@ -76,24 +167,51 @@ struct NotifyFrameStyle {
 	if (place.width() < 32 || place.height() < 32) {
 		return QImage();
 	}
+	const auto started = PerfNow();
+	if (auto result = NotifyFromWindow(window, place); !result.isNull()) {
+		PerfAdd("nlive", PerfNow() - started);
+		return result;
+	}
+	auto &cache = NotifyGrabbed();
+	const auto now = NotifyGrabNow();
+	if (!cache.image.isNull() && (now - cache.taken < kNotifyGrabKeep)) {
+		auto result = NotifyGrabPart(cache.image, cache.area, place);
+		if (!result.isNull()) {
+			PerfAdd("nkept", PerfNow() - started);
+			return result;
+		}
+	}
 	const auto screen = QGuiApplication::screenAt(place.center());
 	if (!screen) {
 		return QImage();
 	}
-	const auto origin = screen->geometry().topLeft();
+	const auto bounds = screen->geometry();
+	auto area = place.adjusted(
+		0,
+		-(kNotifyGrabColumn - 1) * place.height(),
+		0,
+		0).intersected(bounds);
+	if (!area.contains(place)) {
+		area = place;
+	}
+	const auto origin = bounds.topLeft();
 	const auto pixmap = screen->grabWindow(
 		0,
-		place.x() - origin.x(),
-		place.y() - origin.y(),
-		place.width(),
-		place.height());
+		area.x() - origin.x(),
+		area.y() - origin.y(),
+		area.width(),
+		area.height());
 	if (pixmap.isNull()) {
 		return QImage();
 	}
-	auto result = pixmap.toImage().convertToFormat(
+	auto picture = pixmap.toImage().convertToFormat(
 		QImage::Format_ARGB32_Premultiplied);
-	result.setDevicePixelRatio(1.);
-	return result;
+	picture.setDevicePixelRatio(1.);
+	cache.area = area;
+	cache.image = picture;
+	cache.taken = now;
+	PerfAdd("ngrab", PerfNow() - started);
+	return NotifyGrabPart(picture, area, place);
 #else // Q_OS_WIN
 	return QImage();
 #endif // else for Q_OS_WIN
