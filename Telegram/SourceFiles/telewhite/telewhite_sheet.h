@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "telewhite_liquid.h"
+#include "telewhite_liquid_fast.h"
+#include "telewhite_live.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QVariant>
@@ -82,9 +84,11 @@ inline void GlassSheetCount(int delta) {
 	const auto width = size.width();
 	const auto height = size.height();
 	auto result = QImage(size, QImage::Format_ARGB32_Premultiplied);
-	if (image.isNull() || width <= 0 || height <= 0) {
-		return result;
+	if (image.isNull() || result.isNull() || image.depth() != 32) {
+		return QImage();
 	}
+	const auto bits = result.bits();
+	const auto stride = result.bytesPerLine();
 	const auto taps = 4;
 	const auto kx = double(image.width()) / (width * taps);
 	const auto ky = double(image.height()) / (height * taps);
@@ -94,35 +98,35 @@ inline void GlassSheetCount(int delta) {
 			int((i + 0.5) * kx),
 			image.width() - 1);
 	}
-	for (auto y = 0; y != height; ++y) {
-		const quint32 *lines[4] = { nullptr, nullptr, nullptr, nullptr };
-		for (auto j = 0; j != taps; ++j) {
-			const auto from = std::min(
-				int((y * taps + j + 0.5) * ky),
-				image.height() - 1);
-			lines[j] = reinterpret_cast<const quint32*>(
-				image.constScanLine(from));
-		}
-		const auto row = reinterpret_cast<quint32*>(result.scanLine(y));
-		for (auto x = 0; x != width; ++x) {
-			const auto column = columns.data() + (x * taps);
-			auto red = quint32(0);
-			auto green = quint32(0);
-			auto blue = quint32(0);
+	const auto parallel = (qint64(width) * height >= 8000) && (height >= 16);
+	LiquidRows(height, parallel, [&](int from, int till) {
+		for (auto y = from; y != till; ++y) {
+			const quint32 *lines[4] = { nullptr, nullptr, nullptr, nullptr };
 			for (auto j = 0; j != taps; ++j) {
-				for (auto i = 0; i != taps; ++i) {
-					const auto value = lines[j][column[i]];
-					red += (value >> 16) & 0xFFU;
-					green += (value >> 8) & 0xFFU;
-					blue += value & 0xFFU;
-				}
+				const auto sampleY = std::min(
+					int((y * taps + j + 0.5) * ky),
+					image.height() - 1);
+				lines[j] = reinterpret_cast<const quint32*>(
+					image.constScanLine(sampleY));
 			}
-			row[x] = 0xFF000000U
-				| ((red / 16U) << 16)
-				| ((green / 16U) << 8)
-				| (blue / 16U);
+			const auto row = reinterpret_cast<quint32*>(bits + y * stride);
+			for (auto x = 0; x != width; ++x) {
+				const auto column = columns.data() + (x * taps);
+				auto redBlue = quint32(0);
+				auto green = quint32(0);
+				for (auto j = 0; j != taps; ++j) {
+					for (auto i = 0; i != taps; ++i) {
+						const auto value = lines[j][column[i]];
+						redBlue += value & 0x00FF00FFU;
+						green += value & 0x0000FF00U;
+					}
+				}
+				row[x] = 0xFF000000U
+					| ((redBlue >> 4) & 0x00FF00FFU)
+					| ((green >> 4) & 0x0000FF00U);
+			}
 		}
-	}
+	});
 	return result;
 }
 
@@ -168,56 +172,95 @@ inline void GlassSheetCount(int delta) {
 		double radius,
 		QColor body,
 		bool dark,
-		double line) {
+		double line,
+		double tint,
+		double shine,
+		int blurRadius) {
+	if (geometry.isEmpty() || ratio <= 0.) {
+		return QImage();
+	}
 	const auto size = QSize(
 		int(std::ceil(geometry.width() * ratio)),
 		int(std::ceil(geometry.height() * ratio)));
-	if (size.isEmpty()) {
+	const auto frosted = !frost.isNull() && !window.isEmpty();
+	const auto started = PerfNow();
+	auto backdrop = LiquidBackdrop();
+	const auto small = frosted
+		? QSize((geometry.width() - 1) / 4 + 1, (geometry.height() - 1) / 4 + 1)
+		: QSize(1, 1);
+	auto &back = backdrop.image;
+	back = QImage(small, QImage::Format_ARGB32_Premultiplied);
+	if (back.isNull()) {
 		return QImage();
 	}
-	auto back = QImage(size, QImage::Format_ARGB32_Premultiplied);
-	back.setDevicePixelRatio(ratio);
 	back.fill(QColor(body.red(), body.green(), body.blue()));
-	const auto frosted = !frost.isNull() && !window.isEmpty();
 	if (frosted) {
 		const auto kx = double(frost.width()) / window.width();
 		const auto ky = double(frost.height()) / window.height();
 		auto p = QPainter(&back);
 		p.setRenderHint(QPainter::SmoothPixmapTransform);
 		p.drawImage(
-			QRectF(0., 0., geometry.width(), geometry.height()),
+			QRectF(back.rect()),
 			frost,
 			QRectF(
 				geometry.x() * kx,
 				geometry.y() * ky,
 				geometry.width() * kx,
 				geometry.height() * ky));
+		p.end();
+		LiquidBoxBlur(back, std::clamp((blurRadius - 2) / 2, 0, 7), 1);
+		if (dark) {
+			for (auto y = 0; y != back.height(); ++y) {
+				const auto row = reinterpret_cast<QRgb*>(back.scanLine(y));
+				for (auto x = 0; x != back.width(); ++x) {
+					const auto pixel = row[x];
+					const auto level = qGray(pixel);
+					if (level > 144) {
+						row[x] = qRgb(
+							qRed(pixel) * 144 / level,
+							qGreen(pixel) * 144 / level,
+							qBlue(pixel) * 144 / level);
+					}
+				}
+			}
+		}
 	}
+	backdrop.kx = double(small.width()) / size.width();
+	backdrop.ky = double(small.height()) / size.height();
+	backdrop.ox = (backdrop.kx - 1.) / 2.;
+	backdrop.oy = (backdrop.ky - 1.) / 2.;
 	auto look = LiquidLook();
 	look.dark = dark;
-	look.tint = frosted ? (dark ? 0.62 : 0.76) : 1.;
-	look.saturation = 1.3;
-	const auto island = QRectF(
-		0.,
-		0.,
-		geometry.width(),
-		geometry.height());
-	auto result = LiquidBody(
-		back,
-		back,
+	look.tint = frosted
+		? std::clamp(tint + (dark ? -0.10 : 0.04), dark ? 0.44 : 0.6, 0.96)
+		: 1.;
+	look.shine = std::clamp(shine, 0., 2.);
+	look.saturation = 1.32;
+	const auto island = QRectF(QPointF(), QSizeF(geometry.size()));
+	auto result = LiquidFastBody(
+		backdrop,
+		size,
+		ratio,
 		island,
 		radius,
 		LiquidBodyColor(body, dark),
 		look,
 		line);
-	if (result.isNull()) {
-		return back;
-	}
-	{
-		// The painter is gone before the image is returned.
+	if (!result.isNull()) {
 		auto p = QPainter(&result);
+		if (look.shine > 0.) {
+			const auto reach = std::min(island.width(), island.height());
+			auto light = QLinearGradient(0., 0., reach * 0.7, reach * 0.55);
+			const auto alpha = int((dark ? 18 : 46) * look.shine);
+			light.setColorAt(0., QColor(255, 255, 255, alpha));
+			light.setColorAt(1., QColor(255, 255, 255, 0));
+			p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+			p.fillRect(QRectF(0., 0., island.width(), reach * 1.45), light);
+			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+		}
 		LiquidRim(p, island, radius, look, line);
 	}
+	PerfAdd("sheet", PerfNow() - started);
 	return result;
 }
 

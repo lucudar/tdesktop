@@ -434,38 +434,21 @@ MainMenu::MainMenu(
 	initResetScaleButton();
 
 	if (CanCheckSpecialEvent() && CheckSpecialEvent()) {
-		const auto snowLifetime = lifetime().make_state<rpl::lifetime>();
-		const auto rebuild = [=] {
-			const auto snowRaw = Ui::CreateChild<Ui::RpWidget>(this);
-			const auto snow = snowLifetime->make_state<Ui::Snowflakes>(
-				[=](const QRect &r) { snowRaw->update(r); });
-			snow->setBrush(QColor(230, 230, 230));
-			_showFinished.value(
-			) | rpl::on_next([=](bool shown) {
-				snow->setPaused(!shown);
-			}, snowRaw->lifetime());
-			snowRaw->paintRequest(
-			) | rpl::on_next([=](const QRect &r) {
-				auto p = Painter(snowRaw);
-				p.fillRect(r, st::mainMenuBg);
-				drawName(p);
-				snow->paint(p, snowRaw->rect());
-			}, snowRaw->lifetime());
-			widthValue(
-			) | rpl::on_next([=](int width) {
-				snowRaw->setGeometry(0, 0, width, st::mainMenuCoverHeight);
-			}, snowRaw->lifetime());
-			snowRaw->show();
-			snowRaw->lower();
-			snowRaw->setAttribute(Qt::WA_TransparentForMouseEvents);
-			snowLifetime->add([=] { base::unique_qptr{ snowRaw }; });
-		};
-		Window::Theme::IsNightModeValue(
-		) | rpl::on_next([=](bool isNightMode) {
-			snowLifetime->destroy();
-			if (isNightMode) {
-				rebuild();
+		rpl::combine(
+			Window::Theme::IsNightModeValue(),
+			anim::Disables()
+		) | rpl::on_next([=](bool night, bool disabled) {
+			if (night && !_snow) {
+				_snow = std::make_unique<Ui::Snowflakes>([=] {
+					update(0, 0, width(), st::mainMenuCoverNameTop);
+				});
+			} else if (!night) {
+				_snow = nullptr;
 			}
+			if (_snow) {
+				_snow->setPaused(disabled || !_showFinished || !isVisible());
+			}
+			update(0, 0, width(), st::mainMenuCoverNameTop);
 		}, lifetime());
 	}
 
@@ -646,6 +629,9 @@ void MainMenu::parentResized() {
 
 void MainMenu::showFinished() {
 	_showFinished = true;
+	if (_snow) {
+		_snow->setPaused(anim::Disabled() || !isVisible());
+	}
 
 	_controller->checkHighlightControl(
 		u"main-menu/emoji-status"_q,
@@ -887,6 +873,10 @@ void MainMenu::setupEmojiStatusDismiss() {
 
 bool MainMenu::eventHook(QEvent *event) {
 	const auto type = event->type();
+	if (_snow && (type == QEvent::Show || type == QEvent::Hide)) {
+		_snow->setPaused(
+			type == QEvent::Hide || !_showFinished || anim::Disabled());
+	}
 	if (type == QEvent::TouchBegin
 		|| type == QEvent::TouchUpdate
 		|| type == QEvent::TouchEnd
@@ -906,7 +896,10 @@ void MainMenu::paintEvent(QPaintEvent *e) {
 	const auto cover = QRect(0, 0, width(), st::mainMenuCoverHeight);
 
 	p.fillRect(clip, st::mainMenuBg);
-	if (cover.intersects(clip)) {
+	if (_snow && clip.top() < st::mainMenuCoverNameTop) {
+		_snow->paint(p, QRect(0, 0, width(), st::mainMenuCoverNameTop));
+	}
+	if (cover.intersects(clip) && clip.bottom() >= st::mainMenuCoverNameTop) {
 		drawName(p);
 	}
 }

@@ -419,16 +419,6 @@ _edit(
 _place(
     SPEED,
     SHEET,
-    r'''#include "telewhite_liquid.h"
-
-#include <QtCore/QCoreApplication>''',
-    r'''#include "telewhite_liquid.h"
-#include "telewhite_liquid_fast.h"
-
-#include <QtCore/QCoreApplication>''')
-_place(
-    SPEED,
-    SHEET,
     r'''	auto result = reduced.scaled(
 		source.size(),
 		Qt::IgnoreAspectRatio,
@@ -446,36 +436,6 @@ _place(
 	}
 	result.setDevicePixelRatio(ratio);
 	return result;''')
-_place(
-    SPEED,
-    SHEET,
-    r'''	auto result = LiquidBody(
-		back,
-		back,
-		island,
-		radius,
-		LiquidBodyColor(body, dark),
-		look,
-		line);
-	if (result.isNull()) {
-		return back;
-	}''',
-    r'''	// Batch 55: the same glass, made faster.
-	auto backdrop = LiquidBackdrop();
-	backdrop.image = back;
-	auto result = LiquidFastBody(
-		backdrop,
-		size,
-		ratio,
-		island,
-		radius,
-		LiquidBodyColor(body, dark),
-		look,
-		line);
-	if (result.isNull()) {
-		return back;
-	}''')
-
 BUTTONS = 'Telegram/lib_ui/ui/widgets/buttons.cpp'
 HISTORY = 'Telegram/SourceFiles/history/history_widget.cpp'
 

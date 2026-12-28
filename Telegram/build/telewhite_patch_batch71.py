@@ -72,6 +72,9 @@ _place(
 	// click, the build that is put the way of batch 69, whether the
 	// user has asked for the last check.
 	rpl::variable<QString> ready;
+	int nextBuild = 0;
+	QByteArray setupHash;
+	bool verifying = false;
 	QString plain;
 	bool manual = false;
 };''')
@@ -87,16 +90,23 @@ void OfferUpdate();
 // telewhite_update_setup.h. The installer is started while Telewhite is
 // in front, so its window opens over the other windows; it waits till
 // Telewhite is closed and starts Telewhite again.
-void InstallReadyUpdate() {
+void StartVerifiedUpdate() {
 	auto &updates = Updates();
 	const auto sha = updates.ready.current();
-	if (sha.isEmpty() || Core::Quitting()) {
+	if (sha.isEmpty()
+		|| sha != updates.sha
+		|| (updates.prerelease && !UpdatesBeta())
+		|| updates.state.current() != UpdateState::Ready
+		|| Core::Quitting()) {
 		return;
 	} else if (!QFile::exists(UpdateSetupPath())) {
 		// The installer was taken away: it is downloaded again. Not
 		// inside the click, the button goes away with that.
-		crl::on_main([] {
+		crl::on_main([=] {
 			auto &now = Updates();
+			if (now.ready.current() != sha) {
+				return;
+			}
 			now.ready = QString();
 			now.manual = true;
 			now.state = UpdateState::Available;
@@ -121,6 +131,9 @@ void InstallReadyUpdate() {
 	// The installer did not start: this build goes the way of batch 69.
 	crl::on_main([=] {
 		auto &now = Updates();
+		if (now.ready.current() != sha) {
+			return;
+		}
 		now.ready = QString();
 		now.plain = sha;
 		now.state = UpdateState::Available;
@@ -131,6 +144,39 @@ void InstallReadyUpdate() {
 	});
 }
 
+void InstallReadyUpdate() {
+	auto &updates = Updates();
+	const auto sha = updates.ready.current();
+	if (updates.verifying || sha.isEmpty()
+		|| updates.state.current() != UpdateState::Ready) {
+		return;
+	}
+	updates.verifying = true;
+	const auto path = UpdateSetupPath();
+	const auto wanted = updates.setupHash;
+	crl::async([=] {
+		const auto valid = (wanted.size() == 64) && (UpdateSetupHash(path) == wanted);
+		crl::on_main([=] {
+			auto &now = Updates();
+			now.verifying = false;
+			if (now.ready.current() != sha
+				|| now.state.current() != UpdateState::Ready
+				|| now.setupHash != wanted
+				|| (now.prerelease && !UpdatesBeta())) {
+				return;
+			}
+			if (valid) {
+				StartVerifiedUpdate();
+			} else {
+				now.ready = QString();
+				now.manual = true;
+				now.state = UpdateState::Available;
+				DownloadUpdate();
+			}
+		});
+	});
+}
+
 // After a check by hand a box asks to install the update that is here.
 void OfferReady() {
 	auto &updates = Updates();
@@ -138,17 +184,21 @@ void OfferReady() {
 	if (!strong || updates.ready.current().isEmpty()) {
 		return;
 	}
+	const auto ready = updates.ready.current();
 	strong->show(Ui::MakeConfirmBox({
-		.text = u"Обновление Telewhite ("_q
-			+ updates.ready.current()
-			+ u") скачано и проверено. Установить сейчас? Telewhite "
-			"закроется, установщик поставит новую сборку и запустит "
-			"её. Чаты и настройки останутся на месте."_q,
+		.text = (updates.prerelease
+			? u"Бета-сборка Telewhite b"_q
+			: u"Стабильная сборка Telewhite b"_q)
+			+ QString::number(updates.nextBuild)
+			+ u" скачана и проверена. Обновить и перезапустить Telewhite? "
+			u"Чаты и настройки останутся на месте."_q,
 		.confirmed = [=](Fn<void()> close) {
 			close();
-			InstallReadyUpdate();
+			if (Updates().ready.current() == ready) {
+				InstallReadyUpdate();
+			}
 		},
-		.confirmText = u"Установить"_q,
+		.confirmText = u"Обновить и перезапустить"_q,
 		.cancelText = u"Позже"_q,
 	}));
 }
@@ -209,7 +259,9 @@ void DownloadSetup(
 					}
 				}
 				crl::on_main([=] {
-					if (!error.isEmpty()) {
+					if (RecheckUpdateChannel()) {
+						return;
+					} else if (!error.isEmpty()) {
 						failed(error);
 					} else {
 						UpdateSetupReady(sha, true);
@@ -224,7 +276,9 @@ void DownloadSetup(
 	crl::async([=] {
 		const auto kept = (UpdateSetupHash(UpdateSetupPath()) == wanted);
 		crl::on_main([=] {
-			if (kept) {
+			if (RecheckUpdateChannel()) {
+				return;
+			} else if (kept) {
 				UpdateSetupReady(sha, false);
 			} else {
 				fetch();
@@ -270,6 +324,7 @@ _place(
 				sums,
 				QString::fromLatin1(kUpdateSetupName));
 			if (wanted.size() == 64) {
+				Updates().setupHash = wanted;
 				DownloadSetup(url, sha, wanted);
 				return;
 			}
@@ -341,7 +396,7 @@ _place(
     SETTINGS,
     r'''case UpdateState::Failed: return u"Ошибка, ещё раз"_q;''',
     r'''case UpdateState::Failed: return u"Ошибка, ещё раз"_q;
-	case UpdateState::Ready: return u"Установить обновление"_q;''')
+	case UpdateState::Ready: return u"Обновить"_q;''')
 
 _place(
     UPDATES,

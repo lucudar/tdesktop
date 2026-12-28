@@ -87,7 +87,8 @@ public:
 		}
 		_wake = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 		_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (!_wake || !_done) {
+		_visible = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		if (!_wake || !_done || !_visible) {
 			closeAll();
 			return false;
 		}
@@ -158,9 +159,14 @@ public:
 		if (!_window) {
 			return;
 		}
-		const auto now = (IsWindowVisible(_window) != FALSE);
-		if (now != shown) {
+		if (!shown) {
+			ResetEvent(_visible);
+		}
+		if ((IsWindowVisible(_window) != FALSE) != shown) {
 			ShowWindow(_window, shown ? SW_SHOWNOACTIVATE : SW_HIDE);
+		}
+		if (shown) {
+			SetEvent(_visible);
 		}
 	}
 
@@ -200,6 +206,10 @@ private:
 		if (_wake) {
 			CloseHandle(_wake);
 			_wake = nullptr;
+		}
+		if (_visible) {
+			CloseHandle(_visible);
+			_visible = nullptr;
 		}
 		if (_done) {
 			CloseHandle(_done);
@@ -260,7 +270,8 @@ private:
 			int height,
 			bool anywhere) {
 		auto value = std::uniform_real_distribution<double>(0., 1.);
-		flake.radius = (1.2 + value(random) * 2.3) * unit;
+		const auto depth = value(random);
+		flake.radius = (1.2 + depth * depth * 2.3) * unit;
 		flake.x = value(random) * width;
 		flake.y = anywhere
 			? (value(random) * height)
@@ -270,7 +281,7 @@ private:
 			* (flake.radius / unit);
 		flake.sway = (6. + value(random) * 18.) * unit;
 		flake.phase = value(random) * 6.2831853;
-		flake.opacity = 0.45 + value(random) * 0.5;
+		flake.opacity = 0.28 + depth * 0.32 + value(random) * 0.2;
 	}
 
 	[[nodiscard]] static RECT Draw(
@@ -279,7 +290,10 @@ private:
 			std::uint32_t color) {
 		const auto cx = flake.x + std::sin(flake.phase) * flake.sway;
 		const auto cy = flake.y;
-		const auto reach = flake.radius + 1.5;
+		const auto reach = flake.radius + 0.5;
+		const auto inner = (std::max)(flake.radius - 0.5, 0.);
+		const auto opacity = flake.opacity * 255.;
+		const auto solid = int(opacity + 0.5);
 		const auto left = (std::max)(int(std::floor(cx - reach)), 0);
 		const auto top = (std::max)(int(std::floor(cy - reach)), 0);
 		const auto right = (std::min)(
@@ -305,17 +319,22 @@ private:
 			const auto dy = (y + 0.5) - cy;
 			for (auto x = left; x <= right; ++x) {
 				const auto dx = (x + 0.5) - cx;
-				const auto distance = std::sqrt(dx * dx + dy * dy);
-				const auto cover = std::clamp(
-					flake.radius + 0.5 - distance,
-					0.,
-					1.) * flake.opacity;
-				const auto alpha = int(cover * 255. + 0.5);
+				const auto squared = dx * dx + dy * dy;
+				if (squared >= reach * reach) {
+					continue;
+				}
+				const auto alpha = (squared <= inner * inner)
+					? solid
+					: int((reach - std::sqrt(squared)) * opacity + 0.5);
 				if (alpha <= 0) {
 					continue;
 				}
-				const auto rest = 255 - alpha;
 				const auto now = line[x];
+				if (!now && color == 0xFFFFFFU) {
+					line[x] = std::uint32_t(alpha) * 0x01010101U;
+					continue;
+				}
+				const auto rest = 255 - alpha;
 				const auto a = alpha + int((now >> 24) & 0xFFU) * rest / 255;
 				const auto r = red * alpha / 255
 					+ int((now >> 16) & 0xFFU) * rest / 255;
@@ -427,7 +446,16 @@ private:
 		auto measured = -10000.;
 		auto last = now();
 		auto next = last;
+		auto scale = 0.;
+		const HANDLE ready[] = { _wake, _visible };
 		while (!pause(timer, next - now())) {
+			if (WaitForSingleObject(_visible, 0) == WAIT_TIMEOUT) {
+				if (WaitForMultipleObjects(2, ready, FALSE, INFINITE)
+					!= (WAIT_OBJECT_0 + 1)) {
+					break;
+				}
+				last = next = now();
+			}
 			const auto started = now();
 			if (started - measured > 2000.) {
 				measured = started;
@@ -458,6 +486,10 @@ private:
 				}
 			}
 			const auto unit = _unit.load() / 1000.;
+			if (scale != unit) {
+				scale = unit;
+				flakes.clear();
+			}
 			const auto density = std::clamp(_density.load(), 0, 3);
 			const auto speed = kSpeeds[std::clamp(_speed.load(), 0, 3)];
 			const auto color = _color.load();
@@ -535,6 +567,7 @@ private:
 	HWND _owner = nullptr;
 	HANDLE _wake = nullptr;
 	HANDLE _done = nullptr;
+	HANDLE _visible = nullptr;
 	std::thread _thread;
 	std::atomic<int> _density = 1;
 	std::atomic<int> _speed = 1;

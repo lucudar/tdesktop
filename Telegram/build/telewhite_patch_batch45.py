@@ -231,7 +231,9 @@ _edit(
     'telewhite_settings.cpp',
     '''#include "telewhite/telewhite_build_info.h"''',
     '''#include "telewhite/telewhite_build_info.h"
-#include "telewhite/telewhite_build_number.h"''')
+#include "telewhite/telewhite_build_number.h"
+#include "telewhite/telewhite_update_channel.h"
+#include <QtCore/QPointer>''')
 _edit(
     'auto-update',
     'telewhite_settings.cpp',
@@ -239,6 +241,8 @@ _edit(
 	QString offered;''',
     '''	bool prerelease = false;
 	int retries = 0;
+	bool refreshChannel = false;
+	QPointer<QNetworkReply> activeRequest;
 	QString offered;''')
 _edit(
     'auto-update',
@@ -301,32 +305,10 @@ _edit(
 			u"Не удалось скачать контрольные суммы: "_q + reason);
 	});''')
 
-CHECK_CODE = r'''// Stable: the latest release. Beta: the newest of the last ten.
-[[nodiscard]] QJsonObject PickRelease(const QJsonDocument &document) {
-	if (document.isObject()) {
-		return document.object();
-	}
-	for (const auto &entry : document.array()) {
-		const auto release = entry.toObject();
-		if (!release.value(u"draft"_q).toBool()) {
-			return release;
-		}
-	}
-	return QJsonObject();
-}
-
-// "tw-7.4.1-b57" is the build 57, a tag of another kind is the build 0.
-[[nodiscard]] int UpdatesBuildNumber(const QString &tag) {
-	const auto index = tag.lastIndexOf(u"-b"_q);
-	return (index > 0) ? tag.mid(index + 2).toInt() : 0;
-}
-
-// The number of this build, 0 when it was not built by the CI.
+CHECK_CODE = r'''// The number of this build, 0 when it was not built by the CI.
 [[nodiscard]] int UpdatesBuilt() {
 	return QString::fromLatin1(TELEWHITE_BUILD_NUMBER).toInt();
 }
-
-void CheckUpdates(bool manual);
 
 // The check on the start may run before the network is there: it is
 // repeated a few times and is not shown as an error.
@@ -334,6 +316,10 @@ void UpdatesCheckFailed(bool manual, const QString &reason) {
 	constexpr auto kRetries = 4;
 	constexpr auto kRetryDelay = 60 * 1000;
 	auto &now = Updates();
+	if (!now.ready.current().isEmpty()) {
+		now.state = UpdateState::Ready;
+		return;
+	}
 	if (manual) {
 		now.state = UpdateState::Failed;
 		UpdatesToast(u"Не удалось проверить обновления: "_q + reason);
@@ -348,40 +334,32 @@ void UpdatesCheckFailed(bool manual, const QString &reason) {
 	}
 }
 
-void UpdatesFound(
-		const QString &sha,
-		int number,
-		const QString &url,
-		const QString &sums,
-		bool prerelease,
-		bool manual) {
+void UpdatesFound(const UpdateRelease &release, bool manual) {
 	auto &now = Updates();
 	now.retries = 0;
-	now.sha = sha;
-	now.url = url;
-	now.sums = sums;
-	now.prerelease = prerelease;
+	const auto sha = release.sha;
 	const auto current = QString::fromLatin1(TELEWHITE_SOURCE_SHA);
-	const auto built = UpdatesBuilt();
-	// An older release is not an update, even the latest stable one
-	// for a newer beta build.
-	if (current.isEmpty()
-		|| sha.startsWith(current)
-		|| current.startsWith(sha)
-		|| (built > 0 && number <= built)) {
+	if (!release.newerThan(UpdatesBuilt(), current)) {
+		now.ready = QString();
+		now.sha.clear();
+		now.url.clear();
+		now.sums.clear();
 		now.state = UpdateState::Fresh;
 		if (manual) {
-			UpdatesToast(u"У вас последняя сборка Telewhite"_q);
-		}
-		return;
-	} else if (sums.isEmpty()) {
-		now.state = manual ? UpdateState::Failed : UpdateState::Unknown;
-		if (manual) {
-			UpdatesToast(u"У этой сборки нет SHA256SUMS.txt, "
-				"скачайте установщик со страницы релизов"_q);
+			UpdatesToast(UpdatesBeta()
+				? u"Новых сборок Telewhite пока нет"_q
+				: u"Новых стабильных сборок пока нет"_q);
 		}
 		return;
 	}
+	if (now.ready.current() != sha) {
+		now.ready = QString();
+	}
+	now.sha = sha;
+	now.nextBuild = release.number;
+	now.url = release.base + QString::fromLatin1(kUpdatesArchive);
+	now.sums = release.base + QString::fromLatin1(kUpdatesSums);
+	now.prerelease = release.beta;
 	now.state = UpdateState::Available;
 	if (manual) {
 		now.offered = QString();
@@ -389,77 +367,30 @@ void UpdatesFound(
 	OfferUpdate();
 }
 
-[[nodiscard]] QString UpdatesFeedValue(
-		const QString &entry,
-		const QString &open,
-		const QString &close) {
-	const auto from = entry.indexOf(open);
-	if (from < 0) {
-		return QString();
-	}
-	const auto start = from + open.size();
-	const auto till = entry.indexOf(close, start);
-	return (till < 0) ? QString() : entry.mid(start, till - start);
-}
-
-// The feed of the releases has no limit of the requests, unlike the API
-// of GitHub: it is asked when the API did not answer.
 void CheckUpdatesFeed(bool manual, const QString &reason) {
 	auto request = QNetworkRequest(QUrl(
 		u"https://github.com/lucudar/telewhite-build/releases.atom"_q));
+	request.setTransferTimeout(30000);
 	request.setRawHeader("User-Agent", "Telewhite");
 	request.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
 		QNetworkRequest::NoLessSafeRedirectPolicy);
-	const auto beta = UpdatesBeta();
 	const auto reply = UpdatesManager()->get(request);
+	Updates().activeRequest = reply;
 	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
 		reply->deleteLater();
-		if (reply->error() != QNetworkReply::NoError) {
+		Updates().activeRequest = nullptr;
+		if (RecheckUpdateChannel()) {
+			return;
+		}
+		const auto release = (reply->error() == QNetworkReply::NoError)
+			? PickUpdateFeed(reply->readAll(), UpdatesBeta())
+			: UpdateRelease();
+		if (release.number) {
+			UpdatesFound(release, manual);
+		} else {
 			UpdatesCheckFailed(manual, reason);
-			return;
 		}
-		const auto entries = QString::fromUtf8(
-			reply->readAll()).split(u"<entry>"_q);
-		for (auto i = 1; i < entries.size(); ++i) {
-			const auto tag = UpdatesFeedValue(
-				entries[i],
-				u"<id>"_q,
-				u"</id>"_q).section(QChar('/'), -1).trimmed();
-			const auto name = UpdatesFeedValue(
-				entries[i],
-				u"<title>"_q,
-				u"</title>"_q).trimmed();
-			const auto sha = name.section(QChar(' '), -1).trimmed();
-			const auto prerelease = name.contains(u" beta "_q);
-			if (!tag.startsWith(u"tw-"_q)
-				|| (sha.size() < 7)
-				|| (prerelease && !beta)) {
-				continue;
-			}
-			const auto files = u"https://github.com/lucudar/"
-				"telewhite-build/releases/download/"_q
-				+ tag
-				+ QChar('/');
-			UpdatesFound(
-				sha,
-				UpdatesBuildNumber(tag),
-				files + QString::fromLatin1(kUpdatesArchive),
-				files + QString::fromLatin1(kUpdatesSums),
-				prerelease,
-				manual);
-			return;
-		}
-		if (!beta) {
-			// Only the beta builds have the numbered releases so far.
-			Updates().state = UpdateState::Fresh;
-			if (manual) {
-				UpdatesToast(u"Стабильной сборки новее пока нет, "
-					"новые выходят в «Бета-сборках»"_q);
-			}
-			return;
-		}
-		UpdatesCheckFailed(manual, reason);
 	});
 }
 
@@ -467,7 +398,8 @@ void CheckUpdates(bool manual) {
 	auto &updates = Updates();
 	const auto state = updates.state.current();
 	if (state == UpdateState::Checking
-		|| state == UpdateState::Downloading) {
+		|| state == UpdateState::Downloading
+		|| (updates.verifying && !manual)) {
 		return;
 	}
 	if (manual) {
@@ -475,47 +407,31 @@ void CheckUpdates(bool manual) {
 	}
 	updates.state = UpdateState::Checking;
 	const auto endpoint = UpdatesBeta()
-		? u"https://api.github.com/repos/lucudar/telewhite-build/releases?per_page=10"_q
+		? u"https://api.github.com/repos/lucudar/telewhite-build/releases?per_page=30"_q
 		: u"https://api.github.com/repos/lucudar/telewhite-build/releases/latest"_q;
 	auto request = QNetworkRequest(QUrl(endpoint));
+	request.setTransferTimeout(30000);
 	request.setRawHeader("Accept", "application/vnd.github+json");
 	request.setRawHeader("User-Agent", "Telewhite");
 	const auto reply = UpdatesManager()->get(request);
+	updates.activeRequest = reply;
 	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
 		reply->deleteLater();
-		if (reply->error() != QNetworkReply::NoError) {
+		Updates().activeRequest = nullptr;
+		if (RecheckUpdateChannel()) {
+			return;
+		} else if (reply->error() != QNetworkReply::NoError) {
 			CheckUpdatesFeed(manual, UpdatesError(reply));
 			return;
 		}
-		const auto release = PickRelease(
-			QJsonDocument::fromJson(reply->readAll()));
-		const auto name = release.value(u"name"_q).toString().trimmed();
-		const auto sha = name.section(QChar(' '), -1).trimmed();
-		const auto tag = release.value(u"tag_name"_q).toString();
-		auto url = QString();
-		auto sums = QString();
-		for (const auto &entry : release.value(u"assets"_q).toArray()) {
-			const auto asset = entry.toObject();
-			const auto file = asset.value(u"name"_q).toString();
-			const auto link = asset.value(
-				u"browser_download_url"_q).toString();
-			if (file == QString::fromLatin1(kUpdatesArchive)) {
-				url = link;
-			} else if (file == QString::fromLatin1(kUpdatesSums)) {
-				sums = link;
-			}
-		}
-		if (sha.size() < 7 || url.isEmpty()) {
-			CheckUpdatesFeed(manual, u"в релизе нет архива сборки"_q);
+		const auto release = PickUpdateRelease(
+			QJsonDocument::fromJson(reply->readAll()),
+			UpdatesBeta());
+		if (!release.number) {
+			CheckUpdatesFeed(manual, u"нет полной сборки для выбранного канала"_q);
 			return;
 		}
-		UpdatesFound(
-			sha,
-			UpdatesBuildNumber(tag),
-			url,
-			sums,
-			release.value(u"prerelease"_q).toBool(),
-			manual);
+		UpdatesFound(release, manual);
 	});
 }
 

@@ -33,7 +33,6 @@ import telewhite_patch_batch57
 from telewhite_patch_batch48 import _edit, _place
 
 LIVE_H = 'Telegram/SourceFiles/telewhite/telewhite_live.h'
-SHEET_H = 'Telegram/SourceFiles/telewhite/telewhite_sheet.h'
 FRAME_H = 'Telegram/SourceFiles/telewhite/telewhite_frame.h'
 SNOWFALL = 'Telegram/SourceFiles/telewhite/telewhite_snowfall.cpp'
 SANDBOX = 'Telegram/SourceFiles/core/sandbox.cpp'
@@ -503,32 +502,6 @@ _edit(
 		shown.isNull() ? Ui::GrabWidgetToImage(outer, place) : shown,
 		4);
 	Telewhite::PerfAdd("panel", Telewhite::PerfNow() - telewhiteStarted);''')
-_edit(
-    SHEET_H,
-    r'''	auto backdrop = LiquidBackdrop();
-	backdrop.image = back;
-	auto result = LiquidFastBody(
-		backdrop,
-		size,
-		ratio,
-		island,
-		radius,
-		LiquidBodyColor(body, dark),
-		look,
-		line);''',
-    r'''	auto backdrop = LiquidBackdrop();
-	backdrop.image = back;
-	const auto started = PerfNow();
-	auto result = LiquidFastBody(
-		backdrop,
-		size,
-		ratio,
-		island,
-		radius,
-		LiquidBodyColor(body, dark),
-		look,
-		line);
-	PerfAdd("sheet", PerfNow() - started);''')
 _place(
     SLOW,
     FRAME_H,

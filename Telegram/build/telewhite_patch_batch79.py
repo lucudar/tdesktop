@@ -46,7 +46,6 @@ FEATURES = [
 }''',
                 'replace': '''// Batch 79: kept by each window, not one flag for all of them.
 inline constexpr auto kGlassLiveProperty = "telewhiteGlassLive";
-inline constexpr auto kGlassRefreshProperty = "telewhiteGlassRefresh";
 
 [[nodiscard]] inline bool GlassLiveOk(const QWidget *widget) {
 	const auto window = widget ? widget->window() : nullptr;
@@ -58,18 +57,6 @@ inline void SetGlassLiveOk(QWidget *widget, bool ok) {
 	if (window && (window->property(kGlassLiveProperty).toBool() != ok)) {
 		window->setProperty(kGlassLiveProperty, ok);
 	}
-}
-
-// Batch 79: one whole repaint of a bar for each new key of its island.
-inline void GlassLiveRefresh(QWidget *widget, quint64 key) {
-	const auto value = QVariant::fromValue(qulonglong(key));
-	if (!widget || (widget->property(kGlassRefreshProperty) == value)) {
-		return;
-	}
-	widget->setProperty(kGlassRefreshProperty, value);
-	QTimer::singleShot(16, widget, [=] {
-		widget->update();
-	});
 }''',
             },
             {
@@ -130,8 +117,14 @@ inline void GlassLiveRefresh(QWidget *widget, quint64 key) {
 			return true;
 		}
 		// Batch 79: the old island till a whole repaint, not the other glass.
-		GlassLiveRefresh(widget.get(), key);
-		if (cache.live.isNull() || (cache.live.size() != rect.size() * ratio)) {
+		if (widget->isVisible() && (!cache.requested || cache.refreshKey != key)) {
+			cache.requested = true;
+			cache.refreshKey = key;
+			defer(16);
+		}
+		if (cache.live.isNull()
+			|| (cache.live.devicePixelRatio() != ratio)
+			|| (cache.live.size() != rect.size() * ratio)) {
 			return false;
 		}
 		p.drawImage(rect.topLeft(), cache.live);

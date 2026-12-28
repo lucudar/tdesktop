@@ -67,8 +67,8 @@ struct GlassSource {
 // The fill size must be the same as the section uses itself,
 // otherwise the background cache of the theme is rebuilt all the time.
 [[nodiscard]] inline std::optional<GlassSource> ResolveGlassSource(
-		not_null<QWidget*> widget) {
-	const auto section = GlassSection(widget);
+		not_null<QWidget*> widget,
+		Window::AbstractSectionWidget *section) {
 	if (!section) {
 		return std::nullopt;
 	}
@@ -113,6 +113,11 @@ struct GlassSource {
 		.key = key,
 		.content = under,
 	};
+}
+
+[[nodiscard]] inline std::optional<GlassSource> ResolveGlassSource(
+		not_null<QWidget*> widget) {
+	return ResolveGlassSource(widget, GlassSection(widget));
 }
 
 // The wallpaper as is, for the areas that continue the chat background.

@@ -33,8 +33,6 @@ import telewhite_patch_batch58
 from telewhite_patch_batch48 import _place
 
 LIVE_H = 'Telegram/SourceFiles/telewhite/telewhite_live.h'
-FAST_H = 'Telegram/SourceFiles/telewhite/telewhite_liquid_fast.h'
-SHEET_H = 'Telegram/SourceFiles/telewhite/telewhite_sheet.h'
 SNOWFALL = 'Telegram/SourceFiles/telewhite/telewhite_snowfall.cpp'
 SANDBOX = 'Telegram/SourceFiles/core/sandbox.cpp'
 LAYER = 'Telegram/lib_ui/ui/layers/layer_widget.cpp'
@@ -239,8 +237,14 @@ _place(
     r'''		|| !widget->isVisible()) {
 		return QImage();
 	}
-	PaceFlush(window);
-	QCoreApplication::sendPostedEvents(window, QEvent::UpdateRequest);
+	if (!Perf().inFrame) {
+		const auto guard = QPointer<const QWidget>(widget);
+		PaceFlush(window);
+		QCoreApplication::sendPostedEvents(window, QEvent::UpdateRequest);
+		if (!guard || (guard->window() != window)) {
+			return QImage();
+		}
+	}
 	return LiveStoreView(widget, rect);''')
 _place(
     PACE,
@@ -264,123 +268,6 @@ _place(
 	// Telewhite, batch 58: a fast step of the snow paints the snow alone,''')
 
 OPEN = []
-
-# The frost of a window is stretched in several threads.
-_place(
-    OPEN,
-    FAST_H,
-    r'''#include <QtCore/QElapsedTimer>
-
-#include <array>''',
-    r'''#include <QtCore/QElapsedTimer>
-
-#include <array>
-#include <thread>''')
-_place(
-    OPEN,
-    FAST_H,
-    r'''	auto between = std::vector<quint32>(size_t(sourceWidth) + 1);
-	const auto data = between.data();
-	const auto taps = indexes.data();
-	const auto parts = weights.data();
-	for (auto y = 0; y != height; ++y) {
-		const auto sy = std::clamp(''',
-    r'''	const auto taps = indexes.data();
-	const auto parts = weights.data();
-	// Batch 59: the rows are made in several threads, a frost of a whole
-	// window took 5-7 ms in one.
-	const auto rows = [&](int from, int till) {
-	auto between = std::vector<quint32>(size_t(sourceWidth) + 1);
-	const auto data = between.data();
-	for (auto y = from; y != till; ++y) {
-		const auto sy = std::clamp(''')
-_place(
-    OPEN,
-    FAST_H,
-    r'''		for (auto x = 0; x != width; ++x) {
-			const auto index = taps[x];
-			row[x] = mix(data[index], data[index + 1], parts[x]);
-		}
-	}
-	return result;''',
-    r'''		for (auto x = 0; x != width; ++x) {
-			const auto index = taps[x];
-			row[x] = mix(data[index], data[index + 1], parts[x]);
-		}
-	}
-	};
-	const auto cores = int(std::thread::hardware_concurrency());
-	const auto count = ((qint64(width) * height < 400000) || (height < 64))
-		? 1
-		: std::clamp(cores, 1, 4);
-	if (count < 2) {
-		rows(0, height);
-	} else {
-		auto pool = std::vector<std::thread>();
-		pool.reserve(size_t(count - 1));
-		for (auto i = 1; i != count; ++i) {
-			const auto from = int(qint64(height) * i / count);
-			const auto till = int(qint64(height) * (i + 1) / count);
-			pool.emplace_back([&rows, from, till] {
-				rows(from, till);
-			});
-		}
-		rows(0, height / count);
-		for (auto &thread : pool) {
-			thread.join();
-		}
-	}
-	return result;''')
-
-# The picture of a window is reduced for its frost in several threads.
-_place(
-    OPEN,
-    SHEET_H,
-    r'''	for (auto y = 0; y != height; ++y) {
-		const quint32 *lines[4] = { nullptr, nullptr, nullptr, nullptr };''',
-    r'''	// Batch 59: the rows are made in several threads.
-	const auto rows = [&](int begin, int end) {
-	for (auto y = begin; y != end; ++y) {
-		const quint32 *lines[4] = { nullptr, nullptr, nullptr, nullptr };''')
-_place(
-    OPEN,
-    SHEET_H,
-    r'''			row[x] = 0xFF000000U
-				| ((red / 16U) << 16)
-				| ((green / 16U) << 8)
-				| (blue / 16U);
-		}
-	}
-	return result;''',
-    r'''			row[x] = 0xFF000000U
-				| ((red / 16U) << 16)
-				| ((green / 16U) << 8)
-				| (blue / 16U);
-		}
-	}
-	};
-	const auto cores = int(std::thread::hardware_concurrency());
-	const auto count = ((width * height < 8000) || (height < 16))
-		? 1
-		: std::clamp(cores, 1, 4);
-	if (count < 2) {
-		rows(0, height);
-	} else {
-		auto pool = std::vector<std::thread>();
-		pool.reserve(size_t(count - 1));
-		for (auto i = 1; i != count; ++i) {
-			const auto begin = height * i / count;
-			const auto end = height * (i + 1) / count;
-			pool.emplace_back([&rows, begin, end] {
-				rows(begin, end);
-			});
-		}
-		rows(0, height / count);
-		for (auto &thread : pool) {
-			thread.join();
-		}
-	}
-	return result;''')
 
 # The picture of the window without the flakes of the snow.
 _place(

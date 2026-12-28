@@ -273,12 +273,14 @@ _place(
 	qint64 _telewhiteSheetFrost = 0;
 	QRect _telewhiteSheetPlace;
 	QSize _telewhiteSheetOuter;
+	quint64 _telewhiteSheetDesign = 0;
 	int _telewhiteSheetVersion = -1;''')
 _place(
     SHEETS,
     MENU,
     r'''#include "boxes/about_box.h"''',
     r'''#include "boxes/about_box.h"
+#include "telewhite/telewhite_glass.h"
 #include "telewhite/telewhite_mods.h"
 #include "telewhite/telewhite_sheet.h"''')
 _place(
@@ -304,17 +306,6 @@ _place(
 _place(
     SHEETS,
     MENU,
-    r'''				p.fillRect(r, st::mainMenuBg);
-				drawName(p);
-				snow->paint(p, snowRaw->rect());''',
-    r'''				if (!telewhitePaintSheet(p, r)) {
-					p.fillRect(r, st::mainMenuBg);
-				}
-				drawName(p);
-				snow->paint(p, snowRaw->rect());''')
-_place(
-    SHEETS,
-    MENU,
     r'''void MainMenu::parentResized() {
 	resize(st::mainMenuWidth, parentWidget()->height());
 }''',
@@ -328,20 +319,15 @@ _place(
 _place(
     SHEETS,
     MENU,
-    r'''	p.fillRect(clip, st::mainMenuBg);
-	if (cover.intersects(clip)) {
-		drawName(p);
-	}
-}''',
-    r'''	if (!telewhitePaintSheet(p, clip)) {
+    r'''p.fillRect(clip, st::mainMenuBg);''',
+    r'''if (!telewhitePaintSheet(p, clip)) {
 		p.fillRect(clip, st::mainMenuBg);
-	}
-	if (cover.intersects(clip)) {
-		drawName(p);
-	}
-}
-
-// Telewhite: the main menu is a glass sheet made of the frosted copy
+	}''')
+_place(
+    SHEETS,
+    MENU,
+    r'''void MainMenu::drawName(Painter &p) {''',
+    r'''// Telewhite: the main menu is a glass sheet made of the frosted copy
 // of the window that the stack of the layers keeps in its property.
 bool MainMenu::telewhitePaintSheet(QPainter &p, QRect clip) {
 	if (!_telewhiteSheet) {
@@ -355,8 +341,11 @@ bool MainMenu::telewhitePaintSheet(QPainter &p, QRect clip) {
 	const auto place = geometry();
 	const auto outer = stack ? stack->size() : size();
 	const auto version = style::PaletteVersion();
+	const auto &design = Telewhite::GlassTuningRef();
 	const auto ratio = style::DevicePixelRatio();
 	if (_telewhiteSheetImage.isNull()
+		|| _telewhiteSheetDesign != design.revision
+		|| _telewhiteSheetImage.devicePixelRatio() != ratio
 		|| _telewhiteSheetFrost != frostKey
 		|| _telewhiteSheetPlace != place
 		|| _telewhiteSheetOuter != outer
@@ -370,7 +359,14 @@ bool MainMenu::telewhitePaintSheet(QPainter &p, QRect clip) {
 			style::ConvertScaleExact(Telewhite::kSheetRadius),
 			bg,
 			(bg.lightnessF() < 0.5),
-			style::ConvertScaleExact(1.));
+			style::ConvertScaleExact(1.),
+			design.tint,
+			design.shine,
+			design.blurRadius);
+		if (_telewhiteSheetImage.isNull()) {
+			return false;
+		}
+		_telewhiteSheetDesign = design.revision;
 		_telewhiteSheetFrost = frostKey;
 		_telewhiteSheetPlace = place;
 		_telewhiteSheetOuter = outer;
@@ -381,7 +377,9 @@ bool MainMenu::telewhitePaintSheet(QPainter &p, QRect clip) {
 		_telewhiteSheetImage,
 		QRect(clip.topLeft() * ratio, clip.size() * ratio));
 	return true;
-}''')
+}
+
+void MainMenu::drawName(Painter &p) {''')
 
 # A row of a glass sheet: no background, a capsule under the cursor.
 _place(

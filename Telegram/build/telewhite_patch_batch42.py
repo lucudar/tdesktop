@@ -105,6 +105,19 @@ constexpr auto kUpdatesSums = "SHA256SUMS.txt";
 	return Core::App().settings().readPref<bool>(kUpdatesBetaKey, false);
 }
 
+void CheckUpdates(bool manual);
+
+[[nodiscard]] bool RecheckUpdateChannel() {
+	auto &updates = Updates();
+	if (!updates.refreshChannel) {
+		return false;
+	}
+	updates.refreshChannel = false;
+	updates.state = UpdateState::Unknown;
+	CheckUpdates(true);
+	return true;
+}
+
 void SetUpdatesBeta(bool beta) {
 	Core::App().settings().writePref<bool>(kUpdatesBetaKey, beta);
 	Core::App().saveSettingsDelayed();
@@ -306,7 +319,8 @@ void OfferUpdate() {
 	if (!strong || updates.offered == updates.sha) {
 		return;
 	}
-	updates.offered = updates.sha;
+	const auto offered = updates.sha;
+	updates.offered = offered;
 	const auto kind = updates.prerelease
 		? u"бета-сборка"_q
 		: u"новая сборка"_q;
@@ -319,8 +333,13 @@ void OfferUpdate() {
 			"SHA-256 и перезапустится, чаты и настройки останутся "
 			"на месте."_q,
 		.confirmed = [=](Fn<void()> close) {
-			DownloadUpdate();
 			close();
+			const auto &now = Updates();
+			if (now.sha == offered
+				&& now.state.current() == UpdateState::Available
+				&& (!now.prerelease || UpdatesBeta())) {
+				DownloadUpdate();
+			}
 		},
 		.confirmText = u"Обновить"_q,
 		.cancelText = u"Позже"_q,
@@ -423,7 +442,7 @@ void CheckUpdates(bool manual) {
 	switch (state) {
 	case UpdateState::Unknown: return u"Проверить"_q;
 	case UpdateState::Checking: return u"Проверяю…"_q;
-	case UpdateState::Fresh: return u"Последняя версия"_q;
+	case UpdateState::Fresh: return u"Нет обновлений"_q;
 	case UpdateState::Available: return u"Есть обновление"_q;
 	case UpdateState::Downloading:
 		return u"Скачиваю "_q + QString::number(progress) + QChar('%');
@@ -486,13 +505,26 @@ void AddUpdatesRow(SectionBuilder &builder) {
 			}
 			auto &updates = Updates();
 			const auto state = updates.state.current();
-			if (state != UpdateState::Checking
-				&& state != UpdateState::Downloading) {
-				updates.offered = QString();
+			updates.ready = QString();
+			updates.offered = QString();
+			updates.progress = 0;
+			if (state == UpdateState::Checking || state == UpdateState::Downloading) {
+				updates.refreshChannel = true;
+				if (const auto reply = updates.activeRequest.data()) {
+					reply->abort();
+				}
+			} else {
 				CheckUpdates(true);
 			}
 		}, beta->lifetime());
 	}
+	const auto built = UpdatesBuilt();
+	builder.addDividerText(rpl::single((built > 0
+		? u"Сейчас установлена сборка b"_q + QString::number(built) + u". "_q
+		: QString())
+		+ u"По умолчанию приходят только стабильные версии. "
+		u"Включите «Бета-сборки», чтобы получать и тестовые обновления. "
+		u"При отключении более старая версия не устанавливается."_q));
 }
 
 // The main page: the journals first, then the groups, one column.

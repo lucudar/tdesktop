@@ -9,71 +9,37 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/effects/animations.h"
 
+#include <QtGui/QImage>
+
+#include <array>
+
 namespace Ui {
 
 class Snowflakes final {
 public:
-	Snowflakes(Fn<void(const QRect &r)> updateCallback);
+	explicit Snowflakes(Fn<void()> updateCallback);
 
-	void paint(QPainter &p, const QRectF &rect);
+	void paint(QPainter &p, QRect rect);
 	void setPaused(bool paused);
-	void setBrush(QBrush brush);
 
 private:
-	enum class Type {
-		Dot,
-		Snowflake,
-	};
-
-	struct Interval {
-		int from = 0;
-		int length = 0;
-	};
-
 	struct Particle {
-		crl::time birthTime = 0;
-		crl::time deathTime = 0;
-		float64 scale = 0.;
-		float64 alpha = 0.;
-		float64 relativeX = 0.; // Relative to a width.
-		float64 relativeY = 0.; // Relative to a height.
-		float64 velocityX = 0.;
-		float64 velocityY = 0.;
-		Type type;
+		double lane = 0.;
+		double progress = 0.;
+		double speed = 0.;
+		double phase = 0.;
+		double opacity = 0.;
+		int sprite = 0;
 	};
 
-	void createParticle(crl::time now);
-	[[nodiscard]] crl::time timeNow() const;
-	[[nodiscard]] int randomInterval(
-		const Interval &interval,
-		const gsl::byte &random) const;
+	void prepareSprites();
 
-	const Interval _lifeLength;
-	const Interval _deathTime;
-	const Interval _scale;
-	const Interval _velocity;
-	const Interval _angle;
-	const Interval _relativeX;
-	const Interval _relativeY;
-
-	const float64 _appearProgressTill;
-	const float64 _disappearProgressAfter;
-	const QMarginsF _dotMargins;
-	const QMargins _renderMargins;
-
-	Ui::Animations::Basic _animation;
-	QImage _sprite;
-
-	std::vector<Particle> _particles;
-
-	crl::time _nextBirthTime = 0;
-	struct {
-		crl::time diff = 0;
-		crl::time at = 0;
-	} _paused;
-	QBrush _brush;
-
-	QRect _rectToUpdate;
+	std::array<Particle, 20> _particles;
+	std::array<QImage, 4> _sprites;
+	int _scale = 0;
+	int _ratio = 0;
+	crl::time _last = 0;
+	Animations::Basic _animation;
 
 };
 

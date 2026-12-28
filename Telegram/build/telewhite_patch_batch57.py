@@ -563,6 +563,18 @@ SNOW.append({
 }''',
 })
 
+_edit(
+    SNOWFALL,
+    r'''_places.clear();
+	for (auto &flake : _field.flakes) {
+		_places.push_back(flakeRect(flake));''',
+    r'''_places.clear();
+	const auto small = (_field.flakes.size() < 48);
+	for (auto &flake : _field.flakes) {
+		if (small) {
+			_places.push_back(flakeRect(flake));
+		}''')
+
 # A slow step of the snow: one rect instead of a region of a thousand
 # of the small ones, the region was made and painted slower.
 _edit(
@@ -583,7 +595,7 @@ _edit(
 	// rects took longer to make and to paint.
 	++Perf().snowSlow;
 	_field.ask();
-	if (_field.flakes.size() < 48) {
+	if (small) {
 		auto region = QRegion();
 		auto index = size_t(0);
 		for (const auto &flake : _field.flakes) {

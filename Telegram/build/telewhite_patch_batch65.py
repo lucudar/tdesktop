@@ -68,6 +68,7 @@ private:
 	const Fn<void()> _failed;
 	QPointer<QWidget> _top;
 	std::unique_ptr<SnowLayer> _layer;
+	double _ratio = 0.;
 	bool _active = false;
 	bool _broken = false;
 	bool _queued = false;
@@ -113,6 +114,7 @@ bool SnowLayerHost::eventFilter(QObject *o, QEvent *e) {
 		sync();
 	} else if ((type == QEvent::Show)
 		|| (type == QEvent::Hide)
+		|| (type == QEvent::ScreenChangeInternal)
 		|| (type == QEvent::WindowStateChange)
 		|| (type == QEvent::WinIdChange)
 		|| (type == QEvent::ParentChange)) {
@@ -158,6 +160,7 @@ void SnowLayerHost::sync() {
 		&& !_broken
 		&& top
 		&& top->isVisible()
+		&& _parent->isVisible()
 		&& !top->isMinimized()
 		&& (_parent->width() > 0)
 		&& (_parent->height() > 0);
@@ -181,9 +184,13 @@ void SnowLayerHost::sync() {
 			return;
 		}
 		_layer = std::move(layer);
-		look();
+		_ratio = 0.;
 	}
 	const auto ratio = top->devicePixelRatioF();
+	if (ratio != _ratio) {
+		_ratio = ratio;
+		look();
+	}
 	const auto origin = _parent->mapTo(top, QPoint());
 	_layer->place(
 		int(std::lround(origin.x() * ratio)),

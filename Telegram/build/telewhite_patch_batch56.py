@@ -39,7 +39,6 @@ from telewhite_patch_batch48 import _edit, _place
 GLASS = 'Telegram/SourceFiles/telewhite/telewhite_glass.h'
 BACKDROP = 'Telegram/SourceFiles/telewhite/telewhite_glass_backdrop.h'
 SNOWFALL = 'Telegram/SourceFiles/telewhite/telewhite_snowfall.cpp'
-SHEET = 'Telegram/SourceFiles/telewhite/telewhite_sheet.h'
 LAYERS = 'Telegram/lib_ui/ui/layers/layer_widget.cpp'
 PANEL = 'Telegram/SourceFiles/chat_helpers/tabbed_panel.cpp'
 
@@ -67,6 +66,9 @@ _place(
 	quint64 liveKey = 0;
 	quint64 liveHash = 0;
 	qint64 liveMade = 0;
+	QPointer<QTimer> refresh;
+	quint64 refreshKey = 0;
+	bool requested = false;
 };''')
 
 _place(
@@ -121,11 +123,34 @@ inline bool PaintGlassIslandLive(
 	const auto chosen = OptionNow(Option::UiRadius);
 	auto key = GlassKeyMix(GlassTuningRef().revision, quint64(tint.rgba()));
 	key = GlassKeyMix(key, quint64(chosen) * 2 + (top ? 1 : 0) + 56);
+	key = GlassKeyMix(key, quint64(style::Scale()));
 	key = GlassKeyMix(
 		key,
 		(quint64(rect.width()) << 32)
 			^ (quint64(rect.height()) << 8)
 			^ quint64(ratio));
+	const auto defer = [&](int delay) {
+		const auto raw = widget.get();
+		if (!raw->isVisible()) {
+			return;
+		}
+		if (!cache.refresh || cache.refresh->parent() != raw) {
+			if (cache.refresh) {
+				cache.refresh->stop();
+				cache.refresh->deleteLater();
+			}
+			cache.refresh = new QTimer(raw);
+			cache.refresh->setSingleShot(true);
+			QObject::connect(cache.refresh.data(), &QTimer::timeout, raw, [=] {
+				if (raw->isVisible()) {
+					raw->update();
+				}
+			});
+		}
+		if (!cache.refresh->isActive() || cache.refresh->remainingTime() > delay) {
+			cache.refresh->start(delay);
+		}
+	};
 	const auto cached = [&] {
 		if (cache.live.isNull() || (cache.liveKey != key)) {
 			return false;
@@ -176,8 +201,7 @@ inline bool PaintGlassIslandLive(
 		&& (now - cache.liveMade < 30 * 1000000LL)) {
 		// The frames are slow: the glass skips this one and is made
 		// again when the list stops.
-		const auto raw = widget.get();
-		QTimer::singleShot(40, raw, [=] { raw->update(); });
+		defer(32);
 		PerfAdd("skip", 0);
 		return cached();
 	}
@@ -186,6 +210,10 @@ inline bool PaintGlassIslandLive(
 	if (reduced.isNull()) {
 		return cached();
 	}
+	if (cache.refresh && cache.refresh->isActive()) {
+		cache.refresh->stop();
+	}
+	cache.requested = false;
 	const auto hash = LiveHash(reduced);
 	GlassLiveOk() = true;
 	if (!cache.live.isNull()
@@ -249,22 +277,17 @@ inline bool PaintGlassIsland(
 		GlassBackdropCache &cache,
 		QColor tint,
 		bool top) {
-	const auto source = ResolveGlassSource(widget);
-	if (!source) {
+	const auto section = GlassSection(widget);
+	if (!section) {
 		return false;
 	}
 	// Batch 56: of the pixels of the window when that can be done.
-	if (const auto section = GlassSection(widget)) {
-		if (PaintGlassIslandLive(
-				p,
-				widget,
-				section,
-				rect,
-				cache,
-				tint,
-				top)) {
-			return true;
-		}
+	if (PaintGlassIslandLive(p, widget, section, rect, cache, tint, top)) {
+		return true;
+	}
+	const auto source = ResolveGlassSource(widget, section);
+	if (!source) {
+		return false;
 	}''')
 
 # The list is rendered for the bars only while they can't read the
@@ -653,12 +676,6 @@ _edit(
 	frame.image = std::move(image);''')
 
 # A frost of the window is made of the pixels the window shows now.
-_place(
-    LIVE,
-    SHEET,
-    r'''#include "telewhite_liquid_fast.h"''',
-    r'''#include "telewhite_liquid_fast.h"
-#include "telewhite_live.h"''')
 _edit(
     LAYERS,
     r'''		auto frost = Telewhite::SheetFrost(
@@ -721,7 +738,7 @@ SNOW.append({
     'file': SNOWFALL,
     'find': r'''		_timer.cancel();
 		_flakes.clear();''',
-    'replace': r'''		_timer.cancel();
+    'replace': r'''_timer.cancel();
 		_field.flakes.clear();''',
 })
 SNOW.append({
@@ -765,7 +782,7 @@ SNOW.append({
 	}
 	update(region);
 }''',
-    'replace': r'''	_places.clear();
+    'replace': r'''_places.clear();
 	for (auto &flake : _field.flakes) {
 		_places.push_back(flakeRect(flake));
 		flake.y += flake.speed * speed * dt;

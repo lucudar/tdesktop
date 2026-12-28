@@ -75,6 +75,7 @@ _place(
 		done(reply->readAll());
 	});''',
     r'''	const auto reply = UpdatesManager()->get(request);
+	Updates().activeRequest = reply;
 	// Batch 68: a download that stands still is stopped with an error
 	// instead of waiting forever, its progress is told by toasts.
 	const auto stall = new QTimer(reply);
@@ -107,7 +108,10 @@ _place(
 		});
 	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
 		reply->deleteLater();
-		if (reply->property("telewhiteStalled").toBool()) {
+		Updates().activeRequest = nullptr;
+		if (RecheckUpdateChannel()) {
+			return;
+		} else if (reply->property("telewhiteStalled").toBool()) {
 			fail(u"загрузка остановилась, проверьте связь"_q);
 			return;
 		} else if (reply->error() != QNetworkReply::NoError) {

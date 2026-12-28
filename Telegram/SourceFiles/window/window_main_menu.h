@@ -25,6 +25,7 @@ class FlatLabel;
 class UserpicButton;
 class PopupMenu;
 class ScrollArea;
+class Snowflakes;
 class VerticalLayout;
 class RippleButton;
 class PlainShadow;
@@ -112,7 +113,8 @@ private:
 
 	Ui::Controls::SwipeBackResult _swipeBackData;
 
-	rpl::variable<bool> _showFinished = false;
+	std::unique_ptr<Ui::Snowflakes> _snow;
+	bool _showFinished = false;
 	bool _insideEventRedirect = false;
 	bool _emojiStatusDismissSetup = false;
 

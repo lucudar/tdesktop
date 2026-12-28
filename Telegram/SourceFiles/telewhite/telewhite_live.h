@@ -450,6 +450,50 @@ struct LiveTarget {
 		&& QRegion(rect).subtracted(clip).isEmpty();
 }
 
+template <int Block>
+inline void ReduceGlassBlocks(
+		const QImage &image,
+		QRect rect,
+		QImage &result) {
+	static_assert(Block == 4 || Block == 8);
+	const auto stride = image.bytesPerLine();
+	const auto first = image.constScanLine(rect.y()) + rect.x() * 4;
+	const auto full = rect.width() / Block;
+	for (auto y = 0; y != result.height(); ++y) {
+		const auto rows = std::min(Block, rect.height() - y * Block);
+		const auto start = first + y * Block * stride;
+		const auto to = reinterpret_cast<quint32*>(result.scanLine(y));
+		const auto average = [&](int x, int w, int h) {
+			const auto count = quint32(w * h);
+			// Up to 64 samples fit in each half of a red/blue sum.
+			auto rb = quint32(count / 2) * 0x00010001U;
+			auto g = quint32(count / 2);
+			for (auto j = 0; j != h; ++j) {
+				const auto line = reinterpret_cast<const quint32*>(
+					start + j * stride) + x * Block;
+				for (auto i = 0; i != w; ++i) {
+					rb += line[i] & 0x00FF00FFU;
+					g += (line[i] >> 8) & 0xFFU;
+				}
+			}
+			return 0xFF000000U
+				| (((rb >> 16) / count) << 16)
+				| ((g / count) << 8)
+				| ((rb & 0xFFFFU) / count);
+		};
+		auto x = 0;
+		if (rows == Block) {
+			for (; x != full; ++x) {
+				to[x] = average(x, Block, Block);
+			}
+		}
+		for (; x != result.width(); ++x) {
+			const auto cols = std::min(Block, rect.width() - x * Block);
+			to[x] = average(x, cols, rows);
+		}
+	}
+}
+
 // A reduced opaque copy of a rect of the picture: a pixel is the mean
 // of a block of the pixels, the rect lies inside of the picture.
 [[nodiscard]] inline QImage LiveReduce(
@@ -462,11 +506,18 @@ struct LiveTarget {
 		|| !image.rect().contains(rect)) {
 		return QImage();
 	}
-	const auto width = (rect.width() + block - 1) / block;
-	const auto height = (rect.height() + block - 1) / block;
+	const auto width = (rect.width() - 1) / block + 1;
+	const auto height = (rect.height() - 1) / block + 1;
 	auto result = QImage(width, height, QImage::Format_ARGB32_Premultiplied);
 	if (result.isNull()) {
 		return QImage();
+	}
+	if (block == 4) {
+		ReduceGlassBlocks<4>(image, rect, result);
+		return result;
+	} else if (block == 8) {
+		ReduceGlassBlocks<8>(image, rect, result);
+		return result;
 	}
 	static auto sums = std::vector<quint32>();
 	sums.resize(size_t(width) * 3);

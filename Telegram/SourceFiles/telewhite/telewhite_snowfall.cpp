@@ -6,7 +6,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "telewhite/telewhite_snowfall.h"
 
-#include "base/random.h"
 #include "base/timer.h"
 #include "dialogs/dialogs_widget.h"
 #include "telewhite/telewhite_glass_backdrop.h"
@@ -23,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/palette.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QRandomGenerator>
 #include <QtCore/QPointer>
 #include <QtGui/QtEvents>
 
@@ -49,7 +49,7 @@ constexpr auto kComposeRadius = 21;
 constexpr auto kComposeMinHeight = 24;
 
 [[nodiscard]] double RandomUnit() {
-	return base::RandomValue<uint32>() / double(0xFFFFFFFFU);
+	return QRandomGenerator::global()->generateDouble();
 }
 
 [[nodiscard]] int OptionIndex(Option option) {
@@ -175,6 +175,8 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
+	void showEvent(QShowEvent *e) override;
+	void hideEvent(QHideEvent *e) override;
 
 private:
 	struct Flake {
@@ -313,6 +315,19 @@ SnowOverlay::SnowOverlay(
 	}, lifetime());
 }
 
+void SnowOverlay::showEvent(QShowEvent *e) {
+	RpWidget::showEvent(e);
+	if (_active) {
+		_last = crl::now();
+		_timer.callEach(kFrameDelay);
+	}
+}
+
+void SnowOverlay::hideEvent(QHideEvent *e) {
+	_timer.cancel();
+	RpWidget::hideEvent(e);
+}
+
 void SnowOverlay::setActive(bool active) {
 	if (_active == active) {
 		return;
@@ -322,8 +337,6 @@ void SnowOverlay::setActive(bool active) {
 		refill();
 		show();
 		raise();
-		_last = crl::now();
-		_timer.callEach(kFrameDelay);
 	} else {
 		_timer.cancel();
 		_flakes.clear();
@@ -351,7 +364,8 @@ void SnowOverlay::refill() {
 
 void SnowOverlay::respawn(Flake &flake, bool anywhere) {
 	const auto unit = style::Scale() / 100.;
-	flake.radius = (1.2 + RandomUnit() * 2.3) * unit;
+	const auto depth = RandomUnit();
+	flake.radius = (1.2 + depth * depth * 2.3) * unit;
 	flake.x = RandomUnit() * width();
 	flake.y = anywhere
 		? (RandomUnit() * height())
@@ -359,7 +373,7 @@ void SnowOverlay::respawn(Flake &flake, bool anywhere) {
 	flake.speed = (18. + RandomUnit() * 38.) * unit * (flake.radius / unit);
 	flake.sway = (6. + RandomUnit() * 18.) * unit;
 	flake.phase = RandomUnit() * 6.2831853;
-	flake.opacity = 0.45 + RandomUnit() * 0.5;
+	flake.opacity = 0.28 + depth * 0.32 + RandomUnit() * 0.2;
 }
 
 QRect SnowOverlay::flakeRect(const Flake &flake) const {

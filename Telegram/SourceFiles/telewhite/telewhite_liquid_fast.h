@@ -246,6 +246,9 @@ struct LiquidForm {
 		return QImage();
 	}
 	auto result = QImage(size, QImage::Format_ARGB32_Premultiplied);
+	if (result.isNull()) {
+		return QImage();
+	}
 	result.setDevicePixelRatio(ratio);
 	result.fill(Qt::transparent);
 
@@ -680,75 +683,6 @@ inline bool LiquidFastIsland(
 // less often than the list is scrolled.
 [[nodiscard]] inline qint64 &LiquidSpent() {
 	static auto result = qint64(0);
-	return result;
-}
-
-// A copy of an opaque picture of 32 bits stretched to the size, between
-// the pixels. QImage::scaled() does the same several times slower, and
-// a frost of a window is stretched on every show of a layer.
-[[nodiscard]] inline QImage LiquidStretch(const QImage &image, QSize size) {
-	const auto sourceWidth = image.width();
-	const auto sourceHeight = image.height();
-	const auto width = size.width();
-	const auto height = size.height();
-	if (image.isNull()
-		|| (width <= 0)
-		|| (height <= 0)
-		|| ((image.format() != QImage::Format_ARGB32_Premultiplied)
-			&& (image.format() != QImage::Format_RGB32))) {
-		return QImage();
-	}
-	auto result = QImage(size, QImage::Format_ARGB32_Premultiplied);
-	auto indexes = std::vector<int>(size_t(width));
-	auto weights = std::vector<quint32>(size_t(width));
-	const auto kx = double(sourceWidth) / width;
-	const auto ky = double(sourceHeight) / height;
-	for (auto x = 0; x != width; ++x) {
-		const auto sx = std::clamp(
-			(x + 0.5) * kx - 0.5,
-			0.,
-			sourceWidth - 1.);
-		const auto index = int(sx);
-		indexes[size_t(x)] = index;
-		weights[size_t(x)] = quint32((sx - index) * 256. + 0.5);
-	}
-	// Two pixels mixed: 256 is the whole second one.
-	const auto mix = [](quint32 first, quint32 second, quint32 weight) {
-		const auto keep = 256U - weight;
-		const auto low = (((first & 0x00FF00FFU) * keep
-			+ (second & 0x00FF00FFU) * weight
-			+ 0x00800080U) >> 8) & 0x00FF00FFU;
-		const auto high = (((first >> 8) & 0x00FF00FFU) * keep
-			+ ((second >> 8) & 0x00FF00FFU) * weight
-			+ 0x00800080U) & 0xFF00FF00U;
-		return low | high;
-	};
-	auto between = std::vector<quint32>(size_t(sourceWidth) + 1);
-	const auto data = between.data();
-	const auto taps = indexes.data();
-	const auto parts = weights.data();
-	for (auto y = 0; y != height; ++y) {
-		const auto sy = std::clamp(
-			(y + 0.5) * ky - 0.5,
-			0.,
-			sourceHeight - 1.);
-		const auto y0 = int(sy);
-		const auto y1 = std::min(y0 + 1, sourceHeight - 1);
-		const auto weight = quint32((sy - y0) * 256. + 0.5);
-		const auto top = reinterpret_cast<const quint32*>(
-			image.constScanLine(y0));
-		const auto bottom = reinterpret_cast<const quint32*>(
-			image.constScanLine(y1));
-		for (auto i = 0; i != sourceWidth; ++i) {
-			data[i] = mix(top[i], bottom[i], weight) | 0xFF000000U;
-		}
-		data[sourceWidth] = data[sourceWidth - 1];
-		const auto row = reinterpret_cast<quint32*>(result.scanLine(y));
-		for (auto x = 0; x != width; ++x) {
-			const auto index = taps[x];
-			row[x] = mix(data[index], data[index + 1], parts[x]);
-		}
-	}
 	return result;
 }
 
