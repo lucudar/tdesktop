@@ -367,10 +367,18 @@ void UpdatesFound(const UpdateRelease &release, bool manual) {
 	OfferUpdate();
 }
 
+void SetUpdateTimeout(QNetworkRequest &request) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+	request.setTransferTimeout(std::chrono::seconds(30));
+#else // Qt >= 6.7
+	request.setTransferTimeout(30000);
+#endif // Qt >= 6.7
+}
+
 void CheckUpdatesFeed(bool manual, const QString &reason) {
 	auto request = QNetworkRequest(QUrl(
 		u"https://github.com/lucudar/telewhite-build/releases.atom"_q));
-	request.setTransferTimeout(30000);
+	SetUpdateTimeout(request);
 	request.setRawHeader("User-Agent", "Telewhite");
 	request.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
@@ -410,7 +418,7 @@ void CheckUpdates(bool manual) {
 		? u"https://api.github.com/repos/lucudar/telewhite-build/releases?per_page=30"_q
 		: u"https://api.github.com/repos/lucudar/telewhite-build/releases/latest"_q;
 	auto request = QNetworkRequest(QUrl(endpoint));
-	request.setTransferTimeout(30000);
+	SetUpdateTimeout(request);
 	request.setRawHeader("Accept", "application/vnd.github+json");
 	request.setRawHeader("User-Agent", "Telewhite");
 	const auto reply = UpdatesManager()->get(request);

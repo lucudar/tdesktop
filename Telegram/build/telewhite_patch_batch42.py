@@ -519,12 +519,12 @@ void AddUpdatesRow(SectionBuilder &builder) {
 		}, beta->lifetime());
 	}
 	const auto built = UpdatesBuilt();
-	builder.addDividerText(rpl::single((built > 0
+	builder.addDividerText(rpl::single(QString((built > 0
 		? u"Сейчас установлена сборка b"_q + QString::number(built) + u". "_q
 		: QString())
 		+ u"По умолчанию приходят только стабильные версии. "
 		u"Включите «Бета-сборки», чтобы получать и тестовые обновления. "
-		u"При отключении более старая версия не устанавливается."_q));
+		u"При отключении более старая версия не устанавливается."_q)));
 }
 
 // The main page: the journals first, then the groups, one column.
