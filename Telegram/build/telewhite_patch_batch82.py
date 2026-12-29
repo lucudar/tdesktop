@@ -336,3 +336,34 @@ void SystemMediaControls::setThumbnailBytes(const QByteArray &bytes) {
 				uint32_t(bytes.size())));'''),
     ],
 })
+
+_tweaks = SOURCE + 'telewhite/telewhite_tweaks.cpp'
+_glass = SOURCE + 'telewhite/telewhite_glass_backdrop.h'
+telewhite_patch.FEATURES.append({
+    'id': 'rounded-glass',
+    'title': 'align live and fallback glass edges and refresh on scale changes',
+    'pieces': [
+        _patch(_tweaks, 'constexpr auto kGlassRowRadius = 12;',
+            'constexpr auto kGlassRowRadius = 16;'),
+        _patch(_tweaks, 'constexpr auto kCardRadius = 14;',
+            'constexpr auto kCardRadius = 18;'),
+        _patch(_tweaks, 'constexpr auto kIosCardRadius = 20;',
+            'constexpr auto kIosCardRadius = 23;'),
+        _patch(UI + 'widgets/popup_menu.cpp',
+            'copy.radius = std::max(copy.radius, st::roundRadiusLarge * 7 / 3);',
+            'copy.radius = std::max(copy.radius, st::roundRadiusLarge * 3);'),
+        dict(_patch(_glass,
+            '''std::clamp(chosen, 8, top ? 22 : 16)
+		: (top ? 18 : 15)''',
+            '''std::clamp(chosen, 8, top ? 26 : 22)
+		: (top ? 22 : 18)'''), count=2),
+        _insert(_glass, 'key = GlassKeyMix(key, GlassTuningRef().revision);',
+            '''	key = GlassKeyMix(key, quint64(style::PaletteVersion()));
+	key = GlassKeyMix(key, quint64(style::Scale()));
+	key = GlassKeyMix(key, quint64(style::DevicePixelRatio()));'''),
+        _insert(_glass,
+            'auto key = GlassKeyMix(GlassTuningRef().revision, quint64(tint.rgba()));',
+            '''	key = GlassKeyMix(key, quint64(style::PaletteVersion()));
+	key = GlassKeyMix(key, quint64(reinterpret_cast<quintptr>(section)));'''),
+    ],
+})

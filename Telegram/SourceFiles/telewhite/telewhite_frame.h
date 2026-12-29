@@ -32,7 +32,7 @@ namespace Telewhite {
 // The zone over a list: the rows that are scrolled away are seen under
 // the glass search, menu button and folders, blurred and fading.
 
-inline constexpr auto kFrameRadius = 20.;
+inline constexpr auto kFrameRadius = 24.;
 // How much of the color of a box is in its glass: the content of a box
 // may fill parts of it with the same color, they must not stand out.
 inline constexpr auto kFrameBodyDark = 214;

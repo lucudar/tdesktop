@@ -159,7 +159,7 @@ struct LiquidForm {
 		int columns,
 		int rows) {
 	constexpr auto kKept = 12;
-	static auto forms = std::vector<LiquidForm>();
+	static thread_local auto forms = std::vector<LiquidForm>();
 	for (const auto &form : forms) {
 		if (form.halfWidth == halfWidth
 			&& form.halfHeight == halfHeight
@@ -174,7 +174,14 @@ struct LiquidForm {
 			return form;
 		}
 	}
-	if (int(forms.size()) >= kKept) {
+	constexpr auto kEdgeBudget = size_t(8 * 1024 * 1024) / sizeof(LiquidFormEdge);
+	auto edges = size_t(rows) * size_t(2 * strip);
+	for (const auto &cached : forms) {
+		edges += cached.edges.size();
+	}
+	while (!forms.empty()
+		&& (int(forms.size()) >= kKept || edges > kEdgeBudget)) {
+		edges -= forms.front().edges.size();
 		forms.erase(forms.begin());
 	}
 	auto form = LiquidForm();
@@ -252,7 +259,7 @@ struct LiquidForm {
 	result.setDevicePixelRatio(ratio);
 	result.fill(Qt::transparent);
 
-	static auto planes = LiquidPlanes();
+	static thread_local auto planes = LiquidPlanes();
 	LiquidFillPlanes(planes, from, body, look);
 	const auto sourceWidth = planes.width;
 	const auto sourceHeight = planes.height;
@@ -333,10 +340,10 @@ struct LiquidForm {
 			sourceHeight - 1.)) + 1,
 		sourceHeight - 1);
 	const auto wideRows = rowLast - rowFirst + 1;
-	static auto tapIndex = std::vector<int>();
-	static auto tapWeight = std::vector<int>();
-	static auto wide = std::vector<int>();
-	static auto between = std::vector<int>();
+	static thread_local auto tapIndex = std::vector<int>();
+	static thread_local auto tapWeight = std::vector<int>();
+	static thread_local auto wide = std::vector<int>();
+	static thread_local auto between = std::vector<int>();
 	tapIndex.resize(size_t(span));
 	tapWeight.resize(size_t(span));
 	wide.resize(size_t(3) * size_t(wideRows) * size_t(span));
@@ -421,141 +428,149 @@ struct LiquidForm {
 		reach,
 		reach * (1. - kLiquidDispersion),
 	};
-	for (auto y = fromY; y < tillY; ++y) {
-		const auto row = reinterpret_cast<quint32*>(result.scanLine(y));
-		const auto py = y + 0.5 - centerY;
-		const auto depth = halfHeight - std::abs(py);
-		const auto above = (py < 0.);
-		const auto bent = lens && (depth >= 0.) && (depth < band);
-		// How much of the largest shift is here, with its direction.
-		auto bend = 0.;
-		auto light = 0.;
-		if (bent) {
-			const auto left = 1. - depth / band;
-			bend = (above ? -1. : 1.) * left * left;
-			light = left
-				* left
-				* bevel
-				* (kLiquidBevelBase
-					+ (above ? 0.65 : kLiquidBevelShade) * 0.9075);
-		}
-		// The gloss: from the top to 0.55 of the height and a bit of it
-		// at the bottom, as the gradient of LiquidBody().
-		const auto down = std::clamp(
-			((y + 0.5) / ratio - island.y()) / island.height(),
-			0.,
-			1.);
-		const auto shine = (down < 0.55)
-			? (glossTop * (1. - down / 0.55))
-			: (down > 0.8)
-			? (glossBottom * (down - 0.8) / 0.2)
-			: 0.;
-		const auto gloss = std::clamp(int(shine * 4096. + 0.5), 0, 2048);
-		const auto glossAdd = int((qint64(kLiquidLevelMax) * gloss) >> 12);
-		const auto noise = grain.data() + size_t((y & 63) * 64);
+	// Detach once on the caller. Workers read the same immutable planes
+	// and write disjoint rows, including when a busy pool runs them here.
+	const auto bits = result.bits();
+	const auto stride = result.bytesPerLine();
+	const auto expanded = wide.data();
+	const auto parallel = (rows >= 64 && qint64(rows) * columns >= 120000);
+	LiquidRows(rows, parallel, [&](int firstRow, int lastRow) {
+		for (auto y = fromY + firstRow; y < fromY + lastRow; ++y) {
+			const auto row = reinterpret_cast<quint32*>(bits + y * stride);
+			const auto py = y + 0.5 - centerY;
+			const auto depth = halfHeight - std::abs(py);
+			const auto above = (py < 0.);
+			const auto bent = lens && (depth >= 0.) && (depth < band);
+			// How much of the largest shift is here, with its direction.
+			auto bend = 0.;
+			auto light = 0.;
+			if (bent) {
+				const auto left = 1. - depth / band;
+				bend = (above ? -1. : 1.) * left * left;
+				light = left
+					* left
+					* bevel
+					* (kLiquidBevelBase
+						+ (above ? 0.65 : kLiquidBevelShade) * 0.9075);
+			}
+			// The gloss: from the top to 0.55 of the height and a bit of it
+			// at the bottom, as the gradient of LiquidBody().
+			const auto down = std::clamp(
+				((y + 0.5) / ratio - island.y()) / island.height(),
+				0.,
+				1.);
+			const auto shine = (down < 0.55)
+				? (glossTop * (1. - down / 0.55))
+				: (down > 0.8)
+				? (glossBottom * (down - 0.8) / 0.2)
+				: 0.;
+			const auto gloss = std::clamp(int(shine * 4096. + 0.5), 0, 2048);
+			const auto glossAdd = int((qint64(kLiquidLevelMax) * gloss) >> 12);
+			const auto noise = grain.data() + size_t((y & 63) * 64);
 
-		// The straight part: between the strips in a row with the lens,
-		// the whole row without it.
-		const auto begin = bent ? leftTill : fromX;
-		const auto end = bent ? rightFrom : tillX;
-		if (end > begin) {
-			const int *tops[3] = { nullptr, nullptr, nullptr };
-			const int *bottoms[3] = { nullptr, nullptr, nullptr };
-			int first[3] = { 0, 0, 0 };
-			int second[3] = { 0, 0, 0 };
-			for (auto plane = 0; plane != 3; ++plane) {
-				const auto sy = std::clamp(
-					backdrop.oy + (y + bend * moves[plane]) * backdrop.ky,
-					double(rowFirst),
-					double(rowLast));
-				const auto y0 = int(sy);
-				const auto y1 = std::min(y0 + 1, rowLast);
-				const auto weight = int((sy - y0) * kLiquidPlaneOne + 0.5);
-				const auto base = wide.data()
-					+ size_t(plane) * size_t(wideRows) * size_t(span);
-				tops[plane] = base + size_t(y0 - rowFirst) * size_t(span);
-				bottoms[plane] = base + size_t(y1 - rowFirst) * size_t(span);
-				// With the gloss: value + (max - value) * gloss.
-				first[plane] = ((kLiquidPlaneOne - weight) * (4096 - gloss)
-					+ 8) >> 4;
-				second[plane] = (weight * (4096 - gloss) + 8) >> 4;
-			}
-			const auto add = int(light * 4096. + 0.5) + glossAdd + half;
-			const auto reds = tops[0];
-			const auto redsNext = bottoms[0];
-			const auto greens = tops[1];
-			const auto greensNext = bottoms[1];
-			const auto blues = tops[2];
-			const auto bluesNext = bottoms[2];
-			const auto redFirst = first[0];
-			const auto redSecond = second[0];
-			const auto greenFirst = first[1];
-			const auto greenSecond = second[1];
-			const auto blueFirst = first[2];
-			const auto blueSecond = second[2];
-			for (auto x = begin; x < end; ++x) {
-				const auto i = x - fromX;
-				const auto extra = add + noise[x & 63];
-				const auto red = std::clamp(
-					((reds[i] * redFirst + redsNext[i] * redSecond) >> 8)
-						+ extra,
-					0,
-					kLiquidLevelMax) >> kLiquidLevelShift;
-				const auto green = std::clamp(
-					((greens[i] * greenFirst
-						+ greensNext[i] * greenSecond) >> 8) + extra,
-					0,
-					kLiquidLevelMax) >> kLiquidLevelShift;
-				const auto blue = std::clamp(
-					((blues[i] * blueFirst
-						+ bluesNext[i] * blueSecond) >> 8) + extra,
-					0,
-					kLiquidLevelMax) >> kLiquidLevelShift;
-				row[x] = 0xFF000000U
-					| (quint32(red) << 16)
-					| (quint32(green) << 8)
-					| quint32(blue);
-			}
-		}
-		// The strips: all their pixels in a row with the lens, only
-		// those near the side of the island in a row without it.
-		const auto edges = form.edges.data()
-			+ size_t(y - fromY) * size_t(2 * strip);
-		const auto corners = [&](int startX, int stopX, int skip) {
-			for (auto x = startX; x < stopX; ++x) {
-				const auto &edge = edges[x - skip];
-				const auto plain = (edge.dx == 0.f)
-					&& (edge.dy == 0.f)
-					&& (edge.light == 0.f);
-				if (plain && !bent) {
-					continue;
-				}
-				const auto extra = int(edge.light * bevelNow + 0.5f)
-					+ noise[x & 63];
-				quint32 values[3] = { 0, 0, 0 };
+			// The straight part: between the strips in a row with the lens,
+			// the whole row without it.
+			const auto begin = bent ? leftTill : fromX;
+			const auto end = bent ? rightFrom : tillX;
+			if (end > begin) {
+				const int *tops[3] = { nullptr, nullptr, nullptr };
+				const int *bottoms[3] = { nullptr, nullptr, nullptr };
+				int first[3] = { 0, 0, 0 };
+				int second[3] = { 0, 0, 0 };
 				for (auto plane = 0; plane != 3; ++plane) {
-					auto value = std::clamp(
-						sample(
-							datas[plane],
-							int(ox + (x + edge.dx * moves[plane]) * kx),
-							int(oy + (y + edge.dy * moves[plane]) * ky))
+					const auto sy = std::clamp(
+						backdrop.oy + (y + bend * moves[plane]) * backdrop.ky,
+						double(rowFirst),
+						double(rowLast));
+					const auto y0 = int(sy);
+					const auto y1 = std::min(y0 + 1, rowLast);
+					const auto weight = int((sy - y0) * kLiquidPlaneOne + 0.5);
+					const auto base = expanded
+						+ size_t(plane) * size_t(wideRows) * size_t(span);
+					tops[plane] = base + size_t(y0 - rowFirst) * size_t(span);
+					bottoms[plane] = base + size_t(y1 - rowFirst) * size_t(span);
+					// With the gloss: value + (max - value) * gloss.
+					first[plane] = ((kLiquidPlaneOne - weight) * (4096 - gloss)
+						+ 8) >> 4;
+					second[plane] = (weight * (4096 - gloss) + 8) >> 4;
+				}
+				const auto add = int(light * 4096. + 0.5) + glossAdd + half;
+				const auto reds = tops[0];
+				const auto redsNext = bottoms[0];
+				const auto greens = tops[1];
+				const auto greensNext = bottoms[1];
+				const auto blues = tops[2];
+				const auto bluesNext = bottoms[2];
+				const auto redFirst = first[0];
+				const auto redSecond = second[0];
+				const auto greenFirst = first[1];
+				const auto greenSecond = second[1];
+				const auto blueFirst = first[2];
+				const auto blueSecond = second[2];
+				for (auto x = begin; x < end; ++x) {
+					const auto i = x - fromX;
+					const auto extra = add + noise[x & 63];
+					const auto red = std::clamp(
+						((reds[i] * redFirst + redsNext[i] * redSecond) >> 8)
 							+ extra,
 						0,
-						kLiquidLevelMax);
-					value += int((quint32(kLiquidLevelMax - value)
-						* quint32(gloss)) >> 12);
-					values[plane] = quint32((value + half)
-						>> kLiquidLevelShift);
+						kLiquidLevelMax) >> kLiquidLevelShift;
+					const auto green = std::clamp(
+						((greens[i] * greenFirst
+							+ greensNext[i] * greenSecond) >> 8) + extra,
+						0,
+						kLiquidLevelMax) >> kLiquidLevelShift;
+					const auto blue = std::clamp(
+						((blues[i] * blueFirst
+							+ bluesNext[i] * blueSecond) >> 8) + extra,
+						0,
+						kLiquidLevelMax) >> kLiquidLevelShift;
+					row[x] = 0xFF000000U
+						| (quint32(red) << 16)
+						| (quint32(green) << 8)
+						| quint32(blue);
 				}
-				row[x] = 0xFF000000U
-					| (values[0] << 16)
-					| (values[1] << 8)
-					| values[2];
 			}
-		};
-		corners(fromX, leftTill, fromX);
-		corners(rightFrom, tillX, tillX - 2 * strip);
-	}
+			// The strips: all their pixels in a row with the lens, only
+			// those near the side of the island in a row without it.
+			const auto edges = form.edges.data()
+				+ size_t(y - fromY) * size_t(2 * strip);
+			const auto corners = [&](int startX, int stopX, int skip) {
+				for (auto x = startX; x < stopX; ++x) {
+					const auto &edge = edges[x - skip];
+					const auto plain = (edge.dx == 0.f)
+						&& (edge.dy == 0.f)
+						&& (edge.light == 0.f);
+					if (plain && !bent) {
+						continue;
+					}
+					const auto extra = int(edge.light * bevelNow + 0.5f)
+						+ noise[x & 63];
+					quint32 values[3] = { 0, 0, 0 };
+					for (auto plane = 0; plane != 3; ++plane) {
+						auto value = std::clamp(
+							sample(
+								datas[plane],
+								int(ox + (x + edge.dx * moves[plane]) * kx),
+								int(oy + (y + edge.dy * moves[plane]) * ky))
+								+ extra,
+							0,
+							kLiquidLevelMax);
+						value += int((quint32(kLiquidLevelMax - value)
+							* quint32(gloss)) >> 12);
+						values[plane] = quint32((value + half)
+							>> kLiquidLevelShift);
+					}
+					row[x] = 0xFF000000U
+						| (values[0] << 16)
+						| (values[1] << 8)
+						| values[2];
+				}
+			};
+			corners(fromX, leftTill, fromX);
+			corners(rightFrom, tillX, tillX - 2 * strip);
+		}
+	});
 
 	// Only the pixels under a painted shape are changed, so the corners
 	// are cut by the area around the island, not by the island itself.
@@ -598,7 +613,7 @@ struct LiquidForm {
 		QImage image;
 	};
 	constexpr auto kKept = 8;
-	static auto entries = std::vector<Entry>();
+	static thread_local auto entries = std::vector<Entry>();
 	for (const auto &entry : entries) {
 		if (entry.size == size
 			&& entry.ratio == ratio
@@ -610,7 +625,14 @@ struct LiquidForm {
 			return entry.image;
 		}
 	}
-	if (int(entries.size()) >= kKept) {
+	constexpr auto kImageBudget = 12 * 1024 * 1024;
+	auto bytes = qint64(size.width()) * size.height() * 4;
+	for (const auto &cached : entries) {
+		bytes += cached.image.sizeInBytes();
+	}
+	while (!entries.empty()
+		&& (int(entries.size()) >= kKept || bytes > kImageBudget)) {
+		bytes -= entries.front().image.sizeInBytes();
 		entries.erase(entries.begin());
 	}
 	auto entry = Entry();

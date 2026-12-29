@@ -38,8 +38,8 @@ namespace Telewhite {
 // At 100% scale: the gap between the main menu and the window, the
 // rounding of the menu and of a panel.
 inline constexpr auto kSheetSkip = 8;
-inline constexpr auto kSheetRadius = 18.;
-inline constexpr auto kSheetPanelRadius = 14;
+inline constexpr auto kSheetRadius = 23.;
+inline constexpr auto kSheetPanelRadius = 18;
 
 // The frost of a window, a QImage, set by its stack of the layers.
 inline constexpr auto kSheetFrostProperty = "telewhiteSheetFrost";
