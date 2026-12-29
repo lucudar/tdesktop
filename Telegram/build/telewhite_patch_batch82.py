@@ -367,3 +367,22 @@ telewhite_patch.FEATURES.append({
 	key = GlassKeyMix(key, quint64(reinterpret_cast<quintptr>(section)));'''),
     ],
 })
+
+_snowfall = SOURCE + 'telewhite/telewhite_snowfall.cpp'
+_stalls = SOURCE + 'telewhite/telewhite_stall.h'
+_version_headers = '''#include "telewhite/telewhite_build_info.h"
+#include "telewhite/telewhite_build_number.h"'''
+telewhite_patch.FEATURES.append({
+    'id': 'perf-build-identity',
+    'title': 'identify the exact build and matching linker map in timing logs',
+    'pieces': [
+        _insert(_snowfall, '#include "telewhite/telewhite_snowfall.h"', _version_headers),
+        _insert(_stalls, '#include "telewhite/telewhite_live.h"', _version_headers),
+        _patch(_snowfall, 'perf.header = u"batch 75, scale %1, ratio %2"_q.arg(',
+            '''perf.header = QStringLiteral("build b" TELEWHITE_BUILD_NUMBER
+				", source " TELEWHITE_SOURCE_SHA ", scale %1, ratio %2").arg('''),
+        _patch(_stalls, '"# Telewhite, the stacks of the long events: batch 75."',
+            '''"# Telewhite, the stacks of the long events: build b"
+		TELEWHITE_BUILD_NUMBER ", source " TELEWHITE_SOURCE_SHA "."'''),
+    ],
+})

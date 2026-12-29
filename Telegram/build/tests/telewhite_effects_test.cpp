@@ -161,6 +161,33 @@ void CheckPreview() {
 			Check(image.cacheKey() == key, "unchanged source");
 		}
 	}
+	// A regular nearest-neighbour grid can turn fine stripes into wide bands.
+	for (const auto format : {
+		QImage::Format_RGB32,
+		QImage::Format_ARGB32_Premultiplied,
+		QImage::Format_ARGB32,
+	}) {
+		auto image = QImage(2160, 2160, format);
+		for (auto y = 0; y != image.height(); ++y) {
+			const auto line = reinterpret_cast<QRgb*>(image.scanLine(y));
+			for (auto x = 0; x != image.width(); ++x) {
+				line[x] = ((x / 3) & 1) ? qRgb(0, 0, 0) : qRgb(255, 255, 255);
+			}
+		}
+		for (const auto side : { 16, 32 }) {
+			const auto result = SquarePreview(image, side);
+			Check(result == SquarePreview(image, side), "stable photo sample");
+			auto error = 0;
+			for (auto y = 0; y != side; ++y) {
+				for (auto x = 0; x != side; ++x) {
+					const auto pixel = result.pixel(x, y);
+					Check(qAlpha(pixel) == 255, "opaque preview");
+					error += std::abs(qRed(pixel) - 128);
+				}
+			}
+			Check(error < 14 * side * side, "fine stripes in a preview");
+		}
+	}
 }
 
 void CheckSheetWorkers() {
