@@ -28,6 +28,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/notifications_manager.h"
 #include "telewhite/telewhite_mods.h"
 
+#include <QtGui/QPainter>
+
 namespace Data {
 namespace {
 
@@ -949,7 +951,7 @@ int SavedSublist::chatListNameVersion() const {
 }
 
 void SavedSublist::paintUserpic(
-		Painter &p,
+		QPainter &p,
 		Ui::PeerUserpicView &view,
 		const Dialogs::Ui::PaintContext &context) const {
 	_sublistHistory->paintUserpic(p, view, context);

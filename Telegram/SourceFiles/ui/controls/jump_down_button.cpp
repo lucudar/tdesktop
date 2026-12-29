@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "telewhite/telewhite_glass.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/unread_badge_paint.h"
+
 #include "styles/style_chat_helpers.h"
 #include "styles/palette.h"
 

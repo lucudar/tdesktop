@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "core/core_screenshot_protection.h"
 #include "core/core_settings.h"
+#include "core/core_syntax_highlighting.h"
 #include "core/update_checker.h"
 #include "core/shortcuts.h"
 #include "core/sandbox.h"
@@ -42,12 +43,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_integration.h"
 #include "history/history.h"
 #include "apiwrap.h"
+#include "api/api_feed_events.h"
+#include "api/api_news_interests.h"
+#include "api/api_read_metrics.h"
+#include "api/api_stories.h"
 #include "api/api_updates.h"
 #include "calls/calls_instance.h"
 #include "countries/countries_manager.h"
 #include "iv/iv_delegate_impl.h"
 #include "iv/iv_instance.h"
-#include "iv/iv_data.h"
 #include "iv/editor/iv_editor_session.h"
 #include "iv/editor/iv_editor_window.h"
 #include "lang/lang_translator.h"
@@ -67,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_dc_options.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/web_proxy/web_proxy_transport.h"
+#include "speech/speech_catalog.h"
 #include "media/audio/media_audio_track.h"
 #include "media/player/media_player_instance.h"
 #include "media/player/media_player_float.h"
@@ -77,6 +82,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_theme.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/gl/gl_detection.h"
+#include "ui/text/text.h"
 #include "ui/text/text_options.h"
 #include "ui/effects/spoiler_mess.h"
 #include "ui/cached_round_corners.h"
@@ -92,6 +98,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_panel.h"
 #include "webrtc/webrtc_environment.h"
 #include "webview/webview_interface.h"
+#include "window/window_columns.h"
 #include "window/window_saved_windows.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
@@ -99,7 +106,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/abstract_box.h"
 #include "boxes/keys_legend.h"
 #include "base/qthelp_regex.h"
-#include "base/qthelp_url.h"
 #include "boxes/premium_limits_box.h"
 #include "ui/accessible/ui_accessible_factory.h"
 #include "ui/boxes/confirm_box.h"
@@ -125,7 +131,9 @@ namespace {
 
 constexpr auto kQuitPreventTimeoutMs = crl::time(1500);
 constexpr auto kAutoLockTimeoutLateMs = crl::time(3000);
-constexpr auto kClearEmojiImageSourceTimeout = 10 * crl::time(1000);
+constexpr auto kResetSpoilerCacheTimeout = 60 * crl::time(1000);
+constexpr auto kEnterGuardQuiet = crl::time(1500);
+constexpr auto kEnterGuardWaitFocus = 10 * crl::time(1000);
 
 LaunchState GlobalLaunchState/* = LaunchState::Running*/;
 
@@ -166,6 +174,7 @@ struct Application::Private {
 	base::Timer quitTimer;
 	UiIntegration uiIntegration;
 	Settings settings;
+	Stickers::EmojiImages emojiImages;
 	std::unique_ptr<ProxyRotationManager> proxyRotation;
 };
 
@@ -178,7 +187,6 @@ Application::Application()
 , _screenshotProtection(std::make_unique<ScreenshotProtection>())
 , _databases(std::make_unique<Storage::Databases>())
 , _animationsManager(std::make_unique<Ui::Animations::Manager>())
-, _clearEmojiImageLoaderTimer([=] { clearEmojiSourceImages(); })
 , _audio(std::make_unique<Media::Audio::Instance>())
 , _fallbackProductionConfig(
 	std::make_unique<MTP::Config>(MTP::Environment::Production))
@@ -191,20 +199,21 @@ Application::Application()
 , _langpack(std::make_unique<Lang::Instance>())
 , _langCloudManager(std::make_unique<Lang::CloudManager>(langpack()))
 , _emojiKeywords(std::make_unique<ChatHelpers::EmojiKeywords>())
+, _speechCatalog(std::make_unique<Speech::Catalog>())
 , _tray(std::make_unique<Tray>())
 , _setupEmailLock(false)
-, _autoLockTimer([=] { checkAutoLock(); }) {
+, _autoLockTimer([=] { checkAutoLock(); })
+, _resetSpoilerCacheTimer([=] {
+	Ui::Text::DefaultSpoilerCache()->reset();
+}) {
 	Ui::Integration::Set(&_private->uiIntegration);
 	_private->proxyRotation = std::make_unique<ProxyRotationManager>();
 
 	_platformIntegration->init();
 
 	passcodeLockChanges(
-	) | rpl::on_next([=](bool locked) {
+	) | rpl::on_next([=] {
 		_shouldLockAt = 0;
-		if (locked) {
-			closeAdditionalWindows();
-		}
 	}, _lifetime);
 
 	passcodeLockChanges(
@@ -300,6 +309,7 @@ Application::~Application() {
 
 	Shortcuts::Finish();
 
+	Tgw::Runtime::Finish();
 	Ui::Emoji::Clear();
 	Media::Clip::Finish();
 
@@ -326,7 +336,10 @@ void Application::run() {
 	style::SetCustomFont(settings().customFontFamily());
 	style::internal::StartFonts();
 
-	Test::ApplyStartupOverrides();
+	if (!Test::ApplyStartupOverrides()) {
+		Quit();
+		return;
+	}
 
 	ValidateScale();
 
@@ -356,8 +369,11 @@ void Application::run() {
 	Ui::StartCachedCorners();
 	Ui::Emoji::Init();
 	Ui::PreloadTextSpoilerMask(_lifetime);
+	SetupSyntaxHighlighting();
 	startShortcuts();
-	startEmojiImageLoader();
+	emojiImages().start(
+		settings().largeEmoji(),
+		settings().largeEmojiChanges());
 	startSystemDarkModeViewer();
 	Telewhite::SetupStreamerMode(_lifetime);
 	Telewhite::SetupCustomTexts(_lifetime);
@@ -382,10 +398,12 @@ void Application::run() {
 	}, _lifetime);
 
 	style::ShortAnimationPlaying(
-	) | rpl::on_next([=](bool playing) {
+	) | rpl::combine_previous(
+		false
+	) | rpl::on_next([=](bool was, bool playing) {
 		if (playing) {
 			MTP::details::pause();
-		} else {
+		} else if (was) {
 			MTP::details::unpause();
 		}
 	}, _lifetime);
@@ -480,7 +498,7 @@ void Application::run() {
 
 	_openInMediaViewRequests.events(
 	) | rpl::on_next([=](Media::View::OpenRequest &&request) {
-		if (_mediaView) {
+		if (_mediaView && !passcodeLocked()) {
 			_mediaView->show(std::move(request));
 		}
 	}, _lifetime);
@@ -501,7 +519,8 @@ void Application::run() {
 }
 
 void Application::autoRegisterUrlScheme() {
-	if (!OptionSkipUrlSchemeRegister.value()) {
+	if (!OptionSkipUrlSchemeRegister.value()
+		&& Test::AllowAutomaticUrlRegistration()) {
 		InvokeQueued(this, [] { RegisterUrlScheme(); });
 	}
 }
@@ -621,7 +640,7 @@ void Application::processCreatedWindow(
 }
 
 void Application::startMediaView() {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	// On macOS we create some windows async, otherwise they're
 	// added to the Dock Menu as a visible window and are removed
 	// only after first show and then hide.
@@ -629,7 +648,7 @@ void Application::startMediaView() {
 		_mediaView = std::make_unique<Media::View::OverlayWidget>();
 		_mediaView->setSystemMediaControls(_mediaControlsManager.get());
 	});
-#elif defined Q_OS_WIN // Q_OS_MAC || Q_OS_WIN
+#elif defined Q_OS_WIN // Q_OS_MACOS || Q_OS_WIN
 	// On Windows we needed such hack for the main window, otherwise
 	// somewhere inside the media viewer creating code its geometry
 	// was broken / lost to some invalid values.
@@ -640,20 +659,20 @@ void Application::startMediaView() {
 #else
 	_mediaView = std::make_unique<Media::View::OverlayWidget>();
 	_mediaView->setSystemMediaControls(_mediaControlsManager.get());
-#endif // Q_OS_MAC || Q_OS_WIN
+#endif // Q_OS_MACOS || Q_OS_WIN
 }
 
 void Application::startTray() {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	// On macOS we create some windows async, otherwise they're
 	// added to the Dock Menu as a visible window and are removed
 	// only after first show and then hide, tray icon being "Item-0".
 	InvokeQueued(this, [=] {
 		createTray();
 	});
-#else // Q_OS_MAC
+#else // Q_OS_MACOS
 	createTray();
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 void Application::createTray() {
@@ -702,24 +721,6 @@ void Application::activate() {
 	}
 }
 
-auto Application::prepareEmojiSourceImages()
--> std::shared_ptr<Ui::Emoji::UniversalImages> {
-	const auto &images = Ui::Emoji::SourceImages();
-	if (settings().largeEmoji()) {
-		return images;
-	}
-	Ui::Emoji::ClearSourceImages(images);
-	return std::make_shared<Ui::Emoji::UniversalImages>(images->id());
-}
-
-void Application::clearEmojiSourceImages() {
-	_emojiImageLoader.with([](Stickers::EmojiImageLoader &loader) {
-		crl::on_main([images = loader.releaseImages()]{
-			Ui::Emoji::ClearSourceImages(images);
-		});
-	});
-}
-
 bool Application::isActiveForTrayMenu() const {
 	return ranges::any_of(ranges::views::values(_windows), [=](
 			const std::unique_ptr<Window::Controller> &controller) {
@@ -738,12 +739,29 @@ bool Application::hideMediaView() {
 	return false;
 }
 
+Media::View::ShownMediaState Application::mediaViewShown() const {
+	return _mediaView
+		? _mediaView->shownMedia()
+		: Media::View::ShownMediaState();
+}
+
+auto Application::mediaViewShownChanges() const
+-> rpl::producer<Media::View::ShownMediaState> {
+	if (!_mediaView) {
+		return rpl::never<Media::View::ShownMediaState>();
+	}
+	return _mediaView->shownMediaChanges();
+}
+
 bool Application::eventFilter(QObject *object, QEvent *e) {
 	switch (e->type()) {
 	case QEvent::KeyPress: {
 		updateNonIdle();
 		_inAppKeyPressed.fire({});
 		const auto event = static_cast<QKeyEvent*>(e);
+		if (skipGuardedEnter(event)) {
+			return true;
+		}
 		if (base::Platform::GlobalShortcuts::IsToggleFullScreenKey(event)
 			&& toggleActiveWindowFullScreen()) {
 			return true;
@@ -761,9 +779,15 @@ bool Application::eventFilter(QObject *object, QEvent *e) {
 
 	case QEvent::KeyRelease: {
 		const auto event = static_cast<QKeyEvent*>(e);
-		if (Shortcuts::HandlePossibleChatSwitch(event)) {
+		if (skipGuardedEnter(event)
+			|| Shortcuts::HandlePossibleChatSwitch(event)) {
 			return true;
 		}
+	} break;
+
+	case QEvent::FocusIn:
+	case QEvent::WindowActivate: {
+		enterGuardFocusChanged();
 	} break;
 
 	case QEvent::ShortcutOverride: {
@@ -993,32 +1017,8 @@ void Application::startLocalStorage() {
 	}, _lifetime);
 }
 
-void Application::startEmojiImageLoader() {
-	_emojiImageLoader.with([
-		source = prepareEmojiSourceImages(),
-		large = settings().largeEmoji()
-	](Stickers::EmojiImageLoader &loader) mutable {
-		loader.init(std::move(source), large);
-	});
-
-	settings().largeEmojiChanges(
-	) | rpl::on_next([=](bool large) {
-		if (large) {
-			_clearEmojiImageLoaderTimer.cancel();
-		} else {
-			_clearEmojiImageLoaderTimer.callOnce(
-				kClearEmojiImageSourceTimeout);
-		}
-	}, _lifetime);
-
-	Ui::Emoji::Updated(
-	) | rpl::on_next([=] {
-		_emojiImageLoader.with([
-			source = prepareEmojiSourceImages()
-		](Stickers::EmojiImageLoader &loader) mutable {
-			loader.switchTo(std::move(source));
-		});
-	}, _lifetime);
+Stickers::EmojiImages &Application::emojiImages() {
+	return _private->emojiImages;
 }
 
 void Application::setScreenIsLocked(bool locked) {
@@ -1117,6 +1117,7 @@ void Application::checkLocalTime() {
 }
 
 void Application::handleAppActivated() {
+	_resetSpoilerCacheTimer.cancel();
 	checkLocalTime();
 	if (_lastActiveWindow) {
 		_lastActiveWindow->updateIsActiveFocus();
@@ -1134,6 +1135,7 @@ void Application::handleAppDeactivated() {
 		session->updates().updateOnline();
 	}
 	Ui::Tooltip::Hide();
+	_resetSpoilerCacheTimer.callOnce(kResetSpoilerCacheTimeout);
 }
 
 rpl::producer<bool> Application::appDeactivatedValue() const {
@@ -1214,6 +1216,30 @@ bool Application::uploadPreventsQuit() {
 	return false;
 }
 
+bool Application::storyPostPreventsQuit() {
+	if (!_domain->started()) {
+		return false;
+	}
+	for (const auto &[index, account] : _domain->accounts()) {
+		if (!account->sessionExists()) {
+			continue;
+		}
+		auto &session = account->session();
+		if (session.api().stories().posting()) {
+			session.api().stories().stopPostingWithConfirmation([=] {
+				for (const auto &[index, account] : _domain->accounts()) {
+					if (account->sessionExists()) {
+						account->session().api().stories().cancelPosting();
+					}
+				}
+				Quit();
+			});
+			return true;
+		}
+	}
+	return false;
+}
+
 bool Application::downloadPreventsQuit() {
 	if (_downloadManager->loadingInProgress()) {
 		_downloadManager->loadingStopWithConfirmation([=] { Quit(); });
@@ -1224,6 +1250,7 @@ bool Application::downloadPreventsQuit() {
 
 bool Application::preventsQuit(QuitReason reason) {
 	if (exportPreventsQuit()
+		|| storyPostPreventsQuit()
 		|| uploadPreventsQuit()
 		|| downloadPreventsQuit()) {
 		return true;
@@ -1267,9 +1294,6 @@ void Application::checkStartUrls() {
 		return;
 	}
 	if (!Core::App().passcodeLocked()) {
-		// WHY: tg://resolve?acc= switches the account, which shows the
-		// new main widget and re-enters here while we still iterate,
-		// so take the list out and merge whatever was added meanwhile.
 		const auto urls = base::take(cRefStartUrls());
 		auto left = ranges::views::all(
 			urls
@@ -1297,6 +1321,9 @@ void Application::checkStartUrls() {
 			}
 			return true;
 		}) | ranges::to<QList<QUrl>>;
+		if (left.size() < urls.size()) {
+			guardEnter();
+		}
 		left.append(base::take(cRefStartUrls()));
 		cRefStartUrls() = std::move(left);
 	}
@@ -1348,7 +1375,7 @@ bool Application::openLocalUrl(const QString &url, QVariant context) {
 			: _lastActivePrimaryWindow
 			? _lastActivePrimaryWindow->sessionController()
 			: nullptr;
-		if (TryRouterForLocalUrl(controller, command)) {
+		if (TryRouterForLocalUrl(controller, command, context)) {
 			return true;
 		}
 	}
@@ -1403,7 +1430,11 @@ bool Application::openCustomUrl(
 }
 
 void Application::preventOrInvoke(Fn<void()> &&callback) {
-	_lastActivePrimaryWindow->preventOrInvoke(std::move(callback));
+	if (_lastActivePrimaryWindow) {
+		_lastActivePrimaryWindow->preventOrInvoke(std::move(callback));
+	} else {
+		callback();
+	}
 }
 
 void Application::updateWindowTitles() {
@@ -1414,6 +1445,8 @@ void Application::updateWindowTitles() {
 
 void Application::lockByPasscode() {
 	_passcodeLock = true;
+	// After the lock observers: closing windows may run queued callbacks.
+	closeAdditionalWindows();
 	enumerateWindows([&](not_null<Window::Controller*> w) {
 		w->setupPasscodeLock();
 	});
@@ -1443,6 +1476,47 @@ void Application::clearPasscodeLock() {
 
 bool Application::passcodeLocked() const {
 	return _passcodeLock.current();
+}
+
+void Application::guardEnter() {
+	const auto now = crl::now();
+	_enterGuardWaitsFocusTill = now + kEnterGuardWaitFocus;
+	_enterGuardTill = now + kEnterGuardQuiet;
+	_enterGuardRepeats = true;
+}
+
+void Application::enterGuardFocusChanged() {
+	if (!_enterGuardTill) {
+		return;
+	}
+	const auto now = crl::now();
+	if (now < _enterGuardWaitsFocusTill || now < _enterGuardTill) {
+		_enterGuardTill = now + kEnterGuardQuiet;
+		_enterGuardRepeats = true;
+	}
+}
+
+bool Application::skipGuardedEnter(not_null<QKeyEvent*> e) {
+	if (!_enterGuardTill
+		|| (e->key() != Qt::Key_Return && e->key() != Qt::Key_Enter)) {
+		return false;
+	}
+	const auto focus = QApplication::focusWidget();
+	if (focus && focus->inherits("QQuickWidget")) {
+		return false; // the Linux web view takes its keys through Qt
+	}
+	const auto now = crl::now();
+	const auto held = _enterGuardRepeats && e->isAutoRepeat();
+	if (now >= _enterGuardTill && !held) {
+		if (e->type() == QEvent::KeyPress) {
+			_enterGuardWaitsFocusTill = 0;
+			_enterGuardRepeats = false;
+		}
+		return false;
+	}
+	_enterGuardTill = now + kEnterGuardQuiet;
+	_enterGuardRepeats = true;
+	return true;
 }
 
 void Application::updateNonIdle() {
@@ -1537,9 +1611,15 @@ void Application::localPasscodeChanged() {
 	checkAutoLock(crl::now());
 }
 
-bool Application::savingPositionFor(
+bool Application::isWindowInSettings(
 		not_null<Window::Controller*> window) const {
-	return !_windowInSettings || (_windowInSettings == window);
+	return (_windowInSettings == window);
+}
+
+void Application::reseedWindowInSettings() {
+	if (_windowInSettings) {
+		_windowInSettings->columns().seedFromSettings();
+	}
 }
 
 bool Application::hasActiveWindow(not_null<Main::Session*> session) const {
@@ -1579,7 +1659,8 @@ Window::Controller *Application::separateWindowFor(
 
 not_null<Window::Controller*> Application::ensureSeparateWindowFor(
 		Window::SeparateId id,
-		MsgId showAtMsgId) {
+		MsgId showAtMsgId,
+		const MessageHighlightId &highlight) {
 	const auto activate = [&](not_null<Window::Controller*> window) {
 		window->activate();
 		return window;
@@ -1588,10 +1669,13 @@ not_null<Window::Controller*> Application::ensureSeparateWindowFor(
 		if (id.thread
 			&& id.type == Window::SeparateType::Chat
 			&& !passcodeLocked()) {
+			auto params = Window::SectionShow(
+				Window::SectionShow::Way::ClearStack);
+			params.highlight = highlight;
 			existing->sessionController()->showThread(
 				id.thread,
 				showAtMsgId,
-				Window::SectionShow::Way::ClearStack);
+				params);
 		}
 		return activate(existing);
 	}
@@ -1600,7 +1684,7 @@ not_null<Window::Controller*> Application::ensureSeparateWindowFor(
 
 	const auto result = _windows.emplace(
 		id,
-		std::make_unique<Window::Controller>(id, showAtMsgId)
+		std::make_unique<Window::Controller>(id, showAtMsgId, highlight)
 	).first->second.get();
 	processCreatedWindow(result);
 	if (passcodeLocked()) {
@@ -1608,6 +1692,14 @@ not_null<Window::Controller*> Application::ensureSeparateWindowFor(
 	}
 	result->firstShow();
 	result->finishFirstShow();
+	if (result->isPrimary()) {
+		if (!_lastActivePrimaryWindow) {
+			_lastActivePrimaryWindow = result;
+		}
+		if (!_windowInSettings) {
+			setWindowInSettings(result);
+		}
+	}
 	return activate(result);
 }
 
@@ -1685,12 +1777,13 @@ Window::Controller *Application::activeWindow() const {
 }
 
 bool Application::closeNonLastAsync(not_null<Window::Controller*> window) {
+	const auto news = (window->id().type == Window::SeparateType::News);
 	const auto hasOther = [&] {
 		for (const auto &[id, controller] : _windows) {
 			if (id.primary()
 				&& !_closingAsyncWindows.contains(controller.get())
 				&& controller.get() != window
-				&& controller->maybeSession()) {
+				&& (news || controller->maybeSession())) {
 				return true;
 			}
 		}
@@ -1741,6 +1834,43 @@ void Application::setLastActiveWindow(Window::Controller *window) {
 	}, _floatPlayerDelegateLifetime);
 }
 
+void Application::setWindowInSettings(Window::Controller *window) {
+	Expects(!window || window->isPrimary());
+
+	if (_windowInSettings == window) {
+		return;
+	}
+	if (window) {
+		window->widget()->savePosition();
+	}
+	_windowInSettings = window;
+	if (window) {
+		window->widget()->savePositionToSettings();
+		window->columns().writeToSettings();
+		saveSettingsDelayed();
+	}
+}
+
+Window::Controller *Application::nextPrimaryWindow(
+		not_null<Window::Controller*> closing) const {
+	const auto eligible = [&](not_null<Window::Controller*> window) {
+		return (window != closing)
+			&& window->isPrimary()
+			&& !_closingAsyncWindows.contains(window);
+	};
+	for (const auto &window : ranges::views::reverse(_windowStack)) {
+		if (eligible(window)) {
+			return window;
+		}
+	}
+	for (const auto &window : ranges::views::values(_windows)) {
+		if (eligible(window.get())) {
+			return window.get();
+		}
+	}
+	return nullptr;
+}
+
 void Application::closeWindow(not_null<Window::Controller*> window) {
 	if (_savedWindows) {
 		_savedWindows->windowClosed(window);
@@ -1762,11 +1892,12 @@ void Application::closeWindow(not_null<Window::Controller*> window) {
 		: nullptr;
 	Assert(next != window);
 
+	const auto nextPrimary = nextPrimaryWindow(window);
 	if (_lastActivePrimaryWindow == window) {
-		_lastActivePrimaryWindow = next;
+		_lastActivePrimaryWindow = nextPrimary;
 	}
 	if (_windowInSettings == window) {
-		_windowInSettings = next;
+		setWindowInSettings(nextPrimary);
 	}
 	if (stackIt != end(_windowStack)) {
 		_windowStack.erase(stackIt);
@@ -1962,7 +2093,7 @@ bool Application::isSharingScreen() const {
 
 // macOS Qt bug workaround, sometimes no leaveEvent() gets to the nested widgets.
 void Application::registerLeaveSubscription(not_null<QWidget*> widget) {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	if (const auto window = widget->window()) {
 		auto i = _leaveFilters.find(window);
 		if (i == end(_leaveFilters)) {
@@ -1990,11 +2121,11 @@ void Application::registerLeaveSubscription(not_null<QWidget*> widget) {
 		}
 		i->second.registered.push_back(widget.get());
 	}
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 void Application::unregisterLeaveSubscription(not_null<QWidget*> widget) {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	if (const auto topLevel = widget->window()) {
 		const auto i = _leaveFilters.find(topLevel);
 		if (i != end(_leaveFilters)) {
@@ -2006,7 +2137,7 @@ void Application::unregisterLeaveSubscription(not_null<QWidget*> widget) {
 			});
 		}
 	}
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 }
 
 void Application::postponeCall(FnMut<void()> &&callable) {
@@ -2050,6 +2181,15 @@ bool Application::readyToQuit() {
 					prevented = true;
 				}
 				if (session->api().isQuitPrevent()) {
+					prevented = true;
+				}
+				if (session->api().newsInterests().isQuitPrevent()) {
+					prevented = true;
+				}
+				if (session->api().readMetrics().isQuitPrevent()) {
+					prevented = true;
+				}
+				if (session->api().feedEvents().isQuitPrevent()) {
 					prevented = true;
 				}
 				if (session->data().stories().isQuitPrevent()) {
