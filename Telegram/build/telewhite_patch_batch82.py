@@ -1,4 +1,4 @@
-"""Telewhite build-time adaptations for Telegram Desktop 7.5.4."""
+"""Telewhite build-time adaptations for Telegram Desktop 7.6."""
 import telewhite_patch
 import telewhite_patch_batch80
 
@@ -386,3 +386,38 @@ telewhite_patch.FEATURES.append({
 		TELEWHITE_BUILD_NUMBER ", source " TELEWHITE_SOURCE_SHA "."'''),
     ],
 })
+
+# Telegram 7.6 stores the right panel state per window.
+_third = _features['third-column-later'][2]
+_third['replace'] = _third['replace'].replace(
+    'const auto &settings = Core::App().settings();',
+    'const auto &columns = _controller->columns();'
+).replace('settings.tabbedSelectorSectionEnabled()', 'columns.tabbedSelectorSectionEnabled()'
+).replace('settings.thirdSectionInfoEnabled()', 'columns.thirdSectionInfoEnabled()')
+
+_change('hide-blocked', 1, 'return isHiddenByGroup()',
+        'return isHiddenByGroup() || PendingRemoval(data())')
+_change('ghost-read-scope', 7, 'bool keepReply = false;', 'bool fromOutsideChat = false;')
+_change('profile-ios-collapse', 1, '\n\t\tpaintStoryOutline(p, geometry);\n\t}', '')
+_change('translate-smart', 1, 'Core::App().settings().translateButtonEnabled()',
+        'TranslateButtonEnabled(session)')
+_tracker = _features['translate-smart']
+_tracker[5] = _patch(_tracker[5]['file'],
+    'const auto to = excluded ? LanguageId() : _shownTo;',
+    """const auto own = !news
+		&& _shownTo
+		&& entry.language
+		&& Telewhite::Enabled(Telewhite::Mod::TranslateSmart)
+		&& Telewhite::TranslateOwn(
+			*entry.language,
+			Core::App().settings().skipTranslationLanguages());
+	const auto to = (excluded || own) ? LanguageId() : _shownTo;""")
+_tracker[6] = _patch(_tracker[6]['file'],
+    'entry.language = Platform::Language::Recognize(entry.text);',
+    'entry.language = TelewhiteRecognize(entry.text);')
+_change('search-glass', 4, '_select->setQueryChangedCallback(', 'setupQueryChangedCallback();')
+_change('search-glass', 7, '_current.value(',
+        'const auto nextStep = [=] { return _currentRemoved ? 0 : 1; };')
+_change('update-button', 1,
+        'if (!Core::UpdaterDisabled()) {\n\t\tCore::UpdateChecker checker;',
+        'if (_layout != Layout::Child && !Core::UpdaterDisabled()) {\n\t\tusing Checker = Core::UpdateChecker;')
