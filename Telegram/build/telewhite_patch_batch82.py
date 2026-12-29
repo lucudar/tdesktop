@@ -25,7 +25,7 @@ def _insert(path, before, addition):
 
 for index in (1, 2, 4, 5):
     _change('glass-bars', index, 'Painter', 'QPainter')
-_change('glass-sheets', 15, 'Painter &p', 'QPainter &p')
+_change('glass-sheets', 15, 'drawName(Painter &p)', 'drawName(QPainter &p)')
 _change('search-glass', 5, 'Painter(parent)', 'QPainter(parent)')
 _change('notify-glass', 2, 'Painter p(this);', 'auto p = QPainter(this);')
 _change('notify-glass', 6, 'Painter p(&_cache);', 'auto p = QPainter(&_cache);')

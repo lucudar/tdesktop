@@ -23,8 +23,9 @@ public:
 		const QFont &regular,
 		const QFont &bold,
 		const QFont &date,
+		const QFont &peerName,
 		int ratio)
-	: _fonts{ regular, bold, date }
+	: _fonts{ regular, bold, peerName, date }
 	, _ratio(ratio) {
 	}
 
@@ -46,15 +47,15 @@ public:
 			u"한글",
 			u"שלום",
 		};
-		constexpr auto count = int(samples.size()) * 2 + 1;
+		constexpr auto count = int(samples.size()) * 3 + 1;
 		if (_index >= count) {
 			return false;
 		}
 		const auto index = _index++;
-		const auto date = (index == 2);
-		const auto part = index - (index > 2 ? 1 : 0);
-		const auto &font = _fonts[date ? 2 : (part % 2)];
-		const auto text = QString::fromUtf16(samples[date ? 1 : (part / 2)]);
+		const auto date = (index == 3);
+		const auto part = index - (index > 3 ? 1 : 0);
+		const auto &font = _fonts[date ? 3 : (part % 3)];
+		const auto text = QString::fromUtf16(samples[date ? 1 : (part / 3)]);
 		const auto height = std::max(font.pixelSize() * 2, 32);
 		auto image = QImage(
 			height * 9 * _ratio,
@@ -70,7 +71,7 @@ public:
 	}
 
 private:
-	std::array<QFont, 3> _fonts;
+	std::array<QFont, 4> _fonts;
 	int _ratio = 1;
 	int _index = 0;
 
@@ -80,6 +81,7 @@ inline void WarmDialogFonts(
 		const QFont &regular,
 		const QFont &bold,
 		const QFont &date,
+		const QFont &peerName,
 		int ratio) {
 	// Windows caches glyphs on the drawing thread. Use one short run per
 	// tick, with the user's font and device ratio, while the app is active.
@@ -87,7 +89,7 @@ inline void WarmDialogFonts(
 	timer->setInterval(16);
 	QObject::connect(timer, &QTimer::timeout, timer, [
 		timer,
-		warm = DialogFontWarmup(regular, bold, date, ratio)
+		warm = DialogFontWarmup(regular, bold, date, peerName, ratio)
 	]() mutable {
 		if (QGuiApplication::mouseButtons() != Qt::NoButton) {
 			return;

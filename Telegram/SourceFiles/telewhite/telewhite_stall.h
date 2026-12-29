@@ -363,9 +363,7 @@ inline void StallWrite(
 			" an offset in Telewhite.exe or module+offset, \"~N\" is the"
 			" last N places of the sample before.\n");
 	}
-	auto name = QByteArray(type ? type->name() : "?");
-	name.replace("class ", "");
-	name.replace("struct ", "");
+	const auto name = PerfTypeName(type);
 	text.append(QDateTime::currentDateTime().toString(
 		QStringLiteral("MM-dd HH:mm:ss")).toLatin1());
 	text.append(" stall ");

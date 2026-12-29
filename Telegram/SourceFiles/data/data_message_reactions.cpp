@@ -15,6 +15,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "calls/group/calls_group_call.h"
 #include "calls/group/calls_group_messages.h"
 #include "chat_helpers/stickers_lottie.h"
+#include "lottie/lottie_animation.h"
+#include "lottie/lottie_frame_generator.h"
 #include "core/application.h"
 #include "data/components/credits.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -725,7 +727,19 @@ void Reactions::preloadImageFor(const ReactionId &id) {
 	auto &set = _images.emplace(id).first->second;
 	set.effect = (id.custom() != 0);
 	if (id.paid()) {
-		loadImage(set, lookupPaid()->centerIcon, true);
+		// The inline star uses a single bundled animation. Creating the
+		// whole reaction here also encodes thumbnails for unrelated effects.
+		const auto size = style::ConvertScale(kSizeForDownscale);
+		set.fromSelectAnimation = true;
+		set.icon = Ui::MakeAnimatedIcon({
+			.generator = [] {
+				return std::make_unique<Lottie::FrameGenerator>(
+					Lottie::ReadContent(
+						QByteArray(),
+						u":/animations/star_reaction_center.tgs"_q));
+			},
+			.sizeOverride = QSize(size, size),
+		});
 		return;
 	}
 	const auto &list = set.effect ? _effects : _available;
@@ -772,9 +786,12 @@ void Reactions::preloadAnimationsFor(const ReactionId &id) {
 		}
 	};
 	if (id.paid()) {
-		const auto fake = lookupPaid();
-		preload(fake->centerIcon);
-		preload(fake->aroundAnimation);
+		if (_paid) {
+			preload(_paid->centerIcon);
+			preload(_paid->aroundAnimation);
+		} else {
+			preloadImageFor(id);
+		}
 		return;
 	}
 	const auto custom = id.custom();

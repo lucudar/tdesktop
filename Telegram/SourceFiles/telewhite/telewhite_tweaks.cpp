@@ -355,6 +355,7 @@ void ApplyStyleTweaks() {
 		st::dialogsTextFont,
 		st::semiboldFont,
 		st::dialogsDateFont,
+		st::topPeers.nameStyle.font,
 		style::DevicePixelRatio());
 #endif // Q_OS_WIN
 	if (!Enabled(Mod::CompactChats)) {

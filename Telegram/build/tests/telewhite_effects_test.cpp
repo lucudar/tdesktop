@@ -4,12 +4,14 @@ This file is part of Telewhite, a fork of Telegram Desktop.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
+#include "telewhite/telewhite_preview.h"
 #include "telewhite/telewhite_sheet.h"
 #include "telewhite/telewhite_snow_layer.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <thread>
 
 namespace {
 
@@ -122,6 +124,83 @@ void CheckFrost() {
 	workers.setMaxThreadCount(threads);
 }
 
+void CheckPreview() {
+	using Telewhite::SquarePreview;
+	Check(SquarePreview({}, 16).isNull(), "null image");
+	Check(SquarePreview(Pattern({ 32, 24 }), 0).isNull(), "empty preview");
+	Check(SquarePreview(Pattern({ 641, 32 }), 16).isNull(), "wide image");
+	Check(SquarePreview(Pattern({ 32, 641 }), 16).isNull(), "tall image");
+	const auto thumbnail = Pattern({ 92, 48 });
+	const auto scaled = thumbnail.scaled(
+		QSize(16, 16),
+		Qt::KeepAspectRatioByExpanding,
+		Qt::SmoothTransformation);
+	const auto original = scaled.copy((scaled.width() - 16) / 2, 0, 16, 16);
+	Check(SquarePreview(thumbnail, 16) == original.convertToFormat(
+		QImage::Format_ARGB32_Premultiplied), "small image fidelity");
+	for (const auto size : { QSize(2048, 512), QSize(512, 2048) }) {
+		auto image = QImage(size, QImage::Format_ARGB32);
+		image.fill(Qt::red);
+		const auto offset = QPoint((size.width() - 512) / 2, (size.height() - 512) / 2);
+		{
+			auto p = QPainter(&image);
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+			p.fillRect(QRect(offset, QSize(512, 512)), Qt::transparent);
+			p.fillRect(QRect(offset, QSize(256, 512)), QColor(20, 200, 80, 128));
+		}
+		for (const auto ratio : { 1, 2 }) {
+			image.setDevicePixelRatio(ratio);
+			const auto key = image.cacheKey();
+			const auto square = SquarePreview(image, 16 * ratio);
+			Check(square.size() == QSize(16, 16) * ratio, "crop size");
+			Check(square.format() == QImage::Format_ARGB32_Premultiplied,
+				"premultiplied preview");
+			Check(square.pixel(0, 0) == qPremultiply(qRgba(20, 200, 80, 128)),
+				"crop transparency");
+			Check(square.pixel(square.width() - 1, 0) == 0, "transparent half");
+			Check(image.cacheKey() == key, "unchanged source");
+		}
+	}
+}
+
+void CheckSheetWorkers() {
+	auto backdrop = Telewhite::LiquidBackdrop();
+	backdrop.image = Pattern(QSize(181, 149));
+	backdrop.kx = backdrop.ky = 0.125;
+	const auto render = [&](int index) {
+		const auto ratio = 1. + 0.25 * index;
+		const auto size = QSize(281 + index, 527);
+		return Telewhite::LiquidFastBody(
+			backdrop,
+			size * ratio,
+			ratio,
+			QRectF(QPointF(), QSizeF(size)),
+			Telewhite::kSheetRadius,
+			QColor(26, 30, 43),
+			Telewhite::LiquidLook(),
+			1.);
+	};
+	auto &pool = Telewhite::LiquidWorkers();
+	const auto threads = pool.maxThreadCount();
+	pool.setMaxThreadCount(1);
+	auto expected = std::array<QImage, 5>();
+	for (auto i = 0; i != 5; ++i) {
+		expected[i] = render(i);
+		Check(!expected[i].isNull(), "reference sheet");
+	}
+	pool.setMaxThreadCount(4);
+	const auto compare = [&](int offset) {
+		for (auto i = 0; i != 15; ++i) {
+			const auto index = (i + offset) % 5;
+			Check(render(index) == expected[index], "parallel glass pixels");
+		}
+	};
+	auto other = std::thread(compare, 2);
+	compare(0);
+	other.join();
+	pool.setMaxThreadCount(threads);
+}
+
 void CheckSheet() {
 	const auto outer = QSize(524, 336);
 	auto frost = Pattern(outer);
@@ -198,7 +277,9 @@ int main() {
 	CheckAmbient();
 	CheckReduction();
 	CheckFrost();
+	CheckPreview();
 	CheckSheet();
+	CheckSheetWorkers();
 #ifdef Q_OS_WIN
 	CheckWorker();
 #endif // Q_OS_WIN

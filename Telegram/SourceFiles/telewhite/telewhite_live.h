@@ -50,6 +50,44 @@ namespace Telewhite {
 // ---------------------------------------------------------------------
 // The measure.
 
+[[nodiscard]] inline QByteArray PerfTypeName(const std::type_info *type) {
+	if (!type) {
+		return "?";
+	}
+#ifdef _MSC_VER
+	// type_info::name() can block the GUI while MSVC formats a symbol.
+	// QObject names use the short .?AVClass@Namespace@@ form.
+	const auto raw = QByteArray(type->raw_name());
+	if (!raw.startsWith(".?AV") && !raw.startsWith(".?AU")) {
+		return raw;
+	}
+	auto result = QByteArray();
+	auto offset = qsizetype(4);
+	while (offset < raw.size()) {
+		const auto end = raw.indexOf('@', offset);
+		if (end <= offset) {
+			break;
+		}
+		auto part = raw.mid(offset, end - offset);
+		if (part.startsWith("?$")) {
+			part.remove(0, 2);
+			return part;
+		}
+		if (part.startsWith('?')) {
+			break;
+		}
+		if (!result.isEmpty()) {
+			result.prepend("::");
+		}
+		result.prepend(part);
+		offset = end + 1;
+	}
+	return result.isEmpty() ? raw : result;
+#else
+	return QByteArray(type->name());
+#endif // _MSC_VER
+}
+
 struct PerfSlot {
 	const char *name = nullptr;
 	qint64 spent = 0;
@@ -216,10 +254,7 @@ inline void PerfWrite() {
 			break;
 		}
 		++listed;
-		auto name = QByteArray(paint.type->name());
-		name.replace("class ", "");
-		name.replace("struct ", "");
-		add(" ", name);
+		add(" ", PerfTypeName(paint.type));
 		add(" ", QByteArray::number(paint.count));
 		add("x", PerfMs(paint.spent, paint.count));
 		add(";", {});

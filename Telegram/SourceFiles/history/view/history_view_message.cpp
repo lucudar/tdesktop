@@ -548,7 +548,7 @@ bool TelewhiteDeletedPass = false;
 // Messages kept by "Save deleted" mod are painted faded and a bit darker.
 [[nodiscard]] bool TelewhitePaintDeleted(
 		not_null<const Message*> view,
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		int headerHeight) {
 	if (TelewhiteDeletedPass
@@ -589,8 +589,7 @@ bool TelewhiteDeletedPass = false;
 
 		auto bodyContext = context;
 		bodyContext.clip = area;
-		auto q = Painter(&image);
-		q.setInactive(p.inactive());
+		auto q = QPainter(&image);
 		q.setFont(p.font());
 		q.setPen(p.pen());
 		q.translate(-area.topLeft());

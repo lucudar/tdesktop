@@ -329,10 +329,7 @@ _place(
 			if (!slow.type) {
 				break;
 			}
-			auto name = QByteArray(slow.type->name());
-			name.replace("class ", "");
-			name.replace("struct ", "");
-			add(" ", name);
+			add(" ", PerfTypeName(slow.type));
 			add("/", QByteArray::number(slow.event));
 			add(" ", PerfMs(slow.spent, 1));
 			add(";", {});

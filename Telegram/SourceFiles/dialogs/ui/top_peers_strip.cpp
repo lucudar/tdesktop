@@ -30,7 +30,9 @@ namespace Dialogs {
 
 struct TopPeersStrip::Entry {
 	uint64 id = 0;
+	QString nameText;
 	Ui::Text::String name;
+	bool nameDirty = true;
 	std::shared_ptr<Ui::DynamicImage> userpic;
 	std::unique_ptr<Ui::RippleAnimation> ripple;
 	Ui::Animations::Simple onlineShown;
@@ -637,6 +639,7 @@ void TopPeersStrip::apply(const TopPeersList &list) {
 		return;
 	}
 	auto now = std::vector<Entry>();
+	now.reserve(list.entries.size());
 
 	const auto selectedId = (_selected >= 0) ? _entries[_selected].id : 0;
 	const auto pressedId = (_pressed >= 0) ? _entries[_pressed].id : 0;
@@ -684,8 +687,9 @@ void TopPeersStrip::apply(Entry &entry, const TopPeersEntry &data) {
 	Expects(entry.id == data.id);
 	Expects(data.userpic != nullptr);
 
-	if (entry.name.toString() != data.name) {
-		entry.name.setText(st::topPeers.nameStyle, data.name);
+	if (entry.nameText != data.name) {
+		entry.nameText = data.name;
+		entry.nameDirty = true;
 	}
 	if (entry.userpic.get() != data.userpic.get()) {
 		if (entry.subscribed) {
@@ -798,6 +802,10 @@ void TopPeersStrip::paintStrip(QRect clip) {
 			}
 			paintUserpic(p, x, y, i, selected);
 
+			if (entry.nameDirty) {
+				entry.name.setText(st.nameStyle, entry.nameText);
+				entry.nameDirty = false;
+			}
 			p.setPen(st::dialogsNameFg);
 			entry.name.drawElided(
 				p,
