@@ -223,7 +223,14 @@ void AddRecentSticker(
 
 } // namespace
 
-Stickers::Stickers(not_null<Session*> owner) : _owner(owner) {
+Stickers::Stickers(not_null<Session*> owner)
+: _owner(owner)
+, _flushRequested([=] {
+	const auto pending = base::take(_requestedChanges);
+	for (const auto &[type, changes] : pending) {
+		applySetChanges(type, changes);
+	}
+}) {
 }
 
 Session &Stickers::owner() const {
@@ -1800,6 +1807,11 @@ not_null<StickersSet*> Stickers::feedSet(const MTPStickerSet &info) {
 	return it->second.get();
 }
 
+void Stickers::feedRequestedSet(const MTPDmessages_stickerSet &data) {
+	const auto set = feedSet(data.vset());
+	feedSetStickers(set, data.vdocuments().v, data.vpacks().v, true);
+}
+
 not_null<StickersSet*> Stickers::feedSetFull(
 		const MTPDmessages_stickerSet &data) {
 	const auto set = feedSet(data.vset());
@@ -1830,7 +1842,8 @@ not_null<StickersSet*> Stickers::feedSet(
 void Stickers::feedSetStickers(
 		not_null<StickersSet*> set,
 		const QVector<MTPDocument> &documents,
-		const QVector<MTPStickerPack> &packs) {
+		const QVector<MTPStickerPack> &packs,
+		bool requested) {
 	set->flags &= ~SetFlag::NotLoaded;
 
 	auto &sets = setsRef();
@@ -1880,9 +1893,7 @@ void Stickers::feedSetStickers(
 		}
 	}
 
-	const auto isEmoji = (set->type() == StickersType::Emoji);
-	const auto isMasks = (set->type() == StickersType::Masks);
-	set->stickers = pack;
+	set->stickers = std::move(pack);
 	set->emoji.clear();
 	for (auto i = 0, l = int(packs.size()); i != l; ++i) {
 		const auto &pack = packs[i].data();
@@ -1907,8 +1918,30 @@ void Stickers::feedSetStickers(
 		session().saveSettings();
 	}
 
+	const auto type = set->type();
 	const auto isArchived = !!(set->flags & SetFlag::Archived);
-	if ((set->flags & SetFlag::Installed) && !isArchived) {
+	const auto changes = SetChanges{
+		.installed = (set->flags & SetFlag::Installed) && !isArchived,
+		.featured = !!(set->flags & SetFlag::Featured),
+		.archived = (wasArchived != isArchived),
+	};
+	if (requested) {
+		// A single network delivery may contain dozens of sets. Store only
+		// flags, never pointers to sets that can disappear before the flush.
+		auto &pending = _requestedChanges[type];
+		pending.installed |= changes.installed;
+		pending.featured |= changes.featured;
+		pending.archived |= changes.archived;
+		_flushRequested.call();
+	} else {
+		applySetChanges(type, changes);
+	}
+}
+
+void Stickers::applySetChanges(StickersType type, SetChanges changes) {
+	const auto isEmoji = (type == StickersType::Emoji);
+	const auto isMasks = (type == StickersType::Masks);
+	if (changes.installed) {
 		if (isEmoji) {
 			session().local().writeInstalledCustomEmoji();
 		} else if (isMasks) {
@@ -1917,7 +1950,7 @@ void Stickers::feedSetStickers(
 			session().local().writeInstalledStickers();
 		}
 	}
-	if (set->flags & SetFlag::Featured) {
+	if (changes.featured) {
 		if (isEmoji) {
 			session().local().writeFeaturedCustomEmoji();
 		} else if (isMasks) {
@@ -1925,15 +1958,14 @@ void Stickers::feedSetStickers(
 			session().local().writeFeaturedStickers();
 		}
 	}
-	if (wasArchived != isArchived) {
-		if (isEmoji) {
-		} else if (isMasks) {
+	if (changes.archived && !isEmoji) {
+		if (isMasks) {
 			session().local().writeArchivedMasks();
 		} else {
 			session().local().writeArchivedStickers();
 		}
 	}
-	notifyUpdated(set->type());
+	notifyUpdated(type);
 }
 
 void Stickers::feedSetCovers(

@@ -575,6 +575,7 @@ private:
 	std::map<QString, std::vector<uint64>> _searchSetsCache;
 	std::map<QString, std::vector<DocumentId>> _searchStickersCache;
 	std::map<QString, int> _searchStickersNextOffset;
+	bool _searchIndexDirty = true;
 	std::vector<std::pair<uint64, QStringList>> _searchIndex;
 	base::Timer _searchRequestTimer;
 	QString _searchQuery, _searchNextQuery;

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/invoke_queued.h"
 #include "data/stickers/data_stickers_set.h"
 #include "mtproto/sender.h"
 #include "settings.h"
@@ -270,10 +271,7 @@ public:
 	not_null<StickersSet*> feedSet(const MTPStickerSet &data);
 	not_null<StickersSet*> feedSet(const MTPStickerSetCovered &data);
 	not_null<StickersSet*> feedSetFull(const MTPDmessages_stickerSet &data);
-	void feedSetStickers(
-		not_null<StickersSet*> set,
-		const QVector<MTPDocument> &documents,
-		const QVector<MTPStickerPack> &packs);
+	void feedRequestedSet(const MTPDmessages_stickerSet &data);
 	void feedSetCovers(
 		not_null<StickersSet*> set,
 		const QVector<MTPDocument> &documents);
@@ -284,6 +282,18 @@ public:
 	[[nodiscard]] RecentStickerPack &getRecentPack() const;
 
 private:
+	struct SetChanges {
+		bool installed = false;
+		bool featured = false;
+		bool archived = false;
+	};
+	void feedSetStickers(
+		not_null<StickersSet*> set,
+		const QVector<MTPDocument> &documents,
+		const QVector<MTPStickerPack> &packs,
+		bool requested = false);
+	void applySetChanges(StickersType type, SetChanges changes);
+
 	[[nodiscard]] bool updateNeeded(crl::time last, crl::time now) const {
 		constexpr auto kUpdateTimeout = crl::time(3600'000);
 		return (last == 0) || (now >= last + kUpdateTimeout);
@@ -320,6 +330,8 @@ private:
 		StickersType type);
 
 	const not_null<Session*> _owner;
+	base::flat_map<StickersType, SetChanges> _requestedChanges;
+	SingleQueuedInvokation _flushRequested;
 	rpl::event_stream<StickersType> _updated;
 	rpl::event_stream<StickersType> _recentUpdated;
 	rpl::event_stream<> _savedGifsUpdated;

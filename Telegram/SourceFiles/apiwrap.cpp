@@ -2900,7 +2900,7 @@ void ApiWrap::gotStickerSet(
 		const MTPmessages_StickerSet &result) {
 	_stickerSetRequests.remove(setId);
 	result.match([&](const MTPDmessages_stickerSet &data) {
-		_session->data().stickers().feedSetFull(data);
+		_session->data().stickers().feedRequestedSet(data);
 	}, [](const MTPDmessages_stickerSetNotModified &) {
 		LOG(("API Error: Unexpected messages.stickerSetNotModified."));
 	});

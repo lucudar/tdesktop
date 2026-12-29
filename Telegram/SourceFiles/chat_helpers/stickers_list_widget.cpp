@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "chat_helpers/stickers_list_widget.h"
 
+#include <unordered_map>
+
 #include "api/api_premium.h"
 #include "api/api_toggling_media.h" // Api::ToggleFavedSticker
 #include "apiwrap.h"
@@ -210,19 +212,21 @@ struct StickersListWidget::Set {
 
 	int count = 0;
 	bool externalLayout = false;
+	bool hasHeavyData = false;
 };
 
 auto StickersListWidget::PrepareStickers(
 	const QVector<DocumentData*> &pack,
 	bool skipPremium)
 -> std::vector<Sticker> {
-	return ranges::views::all(
-		pack
-	) | ranges::views::filter([&](DocumentData *document) {
-		return !skipPremium || !document->isPremiumSticker();
-	}) | ranges::views::transform([](DocumentData *document) {
-		return Sticker{ document };
-	}) | ranges::to_vector;
+	auto result = std::vector<Sticker>();
+	result.reserve(pack.size());
+	for (const auto document : pack) {
+		if (!skipPremium || !document->isPremiumSticker()) {
+			result.push_back(Sticker{ document });
+		}
+	}
+	return result;
 }
 
 StickersListWidget::Set::Set(
@@ -951,6 +955,9 @@ void StickersListWidget::fillLocalSearchShortcuts(const QString &query) {
 	if (searchWordsList.isEmpty()) {
 		return;
 	}
+	if (_searchIndexDirty) {
+		refreshSearchIndex();
+	}
 	const auto &sets = session().data().stickers().sets();
 	for (const auto &[setId, titleWords] : _searchIndex) {
 		if (!MatchAllPreparedSearchWords(titleWords, searchWordsList)) {
@@ -1616,19 +1623,44 @@ void StickersListWidget::toggleSearchLoading(bool loading) {
 void StickersListWidget::takeHeavyData(
 		std::vector<Set> &to,
 		std::vector<Set> &from) {
-	auto used = std::vector<bool>(from.size(), false);
-	for (auto &toSet : to) {
-		for (auto i = 0, count = int(from.size()); i != count; ++i) {
-			if (!used[i] && (from[i].id == toSet.id)) {
-				used[i] = true;
-				takeHeavyData(toSet, from[i]);
-				break;
-			}
+	auto first = size_t(0);
+	const auto common = std::min(to.size(), from.size());
+	while (first < common && to[first].id == from[first].id) {
+		takeHeavyData(to[first], from[first]);
+		++first;
+	}
+	if (first == common) {
+		return;
+	}
+
+	// Search rows can have duplicate set IDs. Link their original indices
+	// in display order so that each old row is consumed exactly once.
+	auto heads = std::unordered_map<uint64, size_t>();
+	heads.reserve(from.size() - first);
+	auto next = std::vector<size_t>(from.size() - first, from.size());
+	for (auto i = from.size(); i != first;) {
+		--i;
+		const auto [it, added] = heads.emplace(from[i].id, i);
+		if (!added) {
+			next[i - first] = it->second;
+			it->second = i;
+		}
+	}
+	for (auto i = first; i != to.size(); ++i) {
+		const auto it = heads.find(to[i].id);
+		if (it != heads.end() && it->second != from.size()) {
+			const auto index = it->second;
+			it->second = next[index - first];
+			takeHeavyData(to[i], from[index]);
 		}
 	}
 }
 
 void StickersListWidget::takeHeavyData(Set &to, Set &from) {
+	if (!from.hasHeavyData) {
+		return;
+	}
+	to.hasHeavyData = true;
 	to.lottiePlayer = std::move(from.lottiePlayer);
 	to.lottieLifetime = std::move(from.lottieLifetime);
 	auto &toList = to.stickers;
@@ -2005,6 +2037,7 @@ void StickersListWidget::paintSearchShortcutIcon(
 		return;
 	}
 	auto &sticker = set.stickers.front();
+	set.hasHeavyData = true;
 	sticker.ensureMediaCreated();
 	const auto document = sticker.document;
 	const auto media = sticker.documentMedia.get();
@@ -2373,12 +2406,17 @@ void StickersListWidget::checkVisibleLottie() {
 }
 
 void StickersListWidget::clearHeavyIn(Set &set, bool clearSavedFrames) {
+	if (!set.hasHeavyData) {
+		return;
+	}
+	set.hasHeavyData = !clearSavedFrames;
 	const auto player = base::take(set.lottiePlayer);
 	const auto lifetime = base::take(set.lottieLifetime);
 	for (auto &sticker : set.stickers) {
 		if (clearSavedFrames) {
 			sticker.savedFrame = QImage();
 			sticker.savedFrameFor = QSize();
+			sticker.premiumLock = QImage();
 		}
 		sticker.webm = nullptr;
 		sticker.lottie = nullptr;
@@ -2657,6 +2695,7 @@ void StickersListWidget::paintSticker(
 		bool selected,
 		bool deleteSelected) {
 	auto &sticker = set.stickers[index];
+	set.hasHeavyData = true;
 	sticker.ensureMediaCreated();
 	const auto document = sticker.document;
 	const auto &media = sticker.documentMedia;
@@ -3650,7 +3689,7 @@ void StickersListWidget::refreshFeaturedSets() {
 }
 
 void StickersListWidget::refreshSearchSets() {
-	refreshSearchIndex();
+	_searchIndexDirty = true;
 
 	const auto &sets = session().data().stickers().sets();
 	const auto skipPremium = !session().premiumPossible();
@@ -3697,7 +3736,9 @@ void StickersListWidget::refreshSearchSets() {
 }
 
 void StickersListWidget::refreshSearchIndex() {
+	_searchIndexDirty = false;
 	_searchIndex.clear();
+	_searchIndex.reserve(_mySets.size());
 	for (const auto &set : _mySets) {
 		if (set.flags & SetFlag::Special) {
 			continue;
