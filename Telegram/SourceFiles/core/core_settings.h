@@ -39,6 +39,7 @@ namespace Core {
 
 inline constexpr auto kScreenReaderModeDisabledKey
 	= "screen-reader-mode-disabled"_cs;
+inline constexpr auto kTranslateButtonChosenKey = "translate_button_chosen"_cs;
 
 inline constexpr auto kShowSecondsKey = "show-seconds"_cs;
 inline constexpr auto kHideStoriesKey = "hide-stories"_cs;
@@ -558,6 +559,13 @@ public:
 	}
 	[[nodiscard]] rpl::producer<bool> hideStoriesChanges() const {
 		return _hideStoriesChanges.events();
+	}
+	void setPlainMode(bool value);
+	[[nodiscard]] bool plainMode() const {
+		return _plainMode.current();
+	}
+	[[nodiscard]] rpl::producer<bool> plainModeValue() const {
+		return _plainMode.value();
 	}
 	void setPullToNextChannel(bool value) {
 		_pullToNextChannel = value;
@@ -1147,6 +1155,7 @@ private:
 	bool _suggestStickersByEmoji = true;
 	bool _suggestAnimatedEmoji = true;
 	rpl::variable<bool> _cornerReply = true;
+	rpl::variable<bool> _plainMode = false;
 	rpl::variable<bool> _cornerReaction = true;
 	rpl::variable<bool> _pullToNextChannel = true;
 	rpl::variable<bool> _spellcheckerEnabled = true;
