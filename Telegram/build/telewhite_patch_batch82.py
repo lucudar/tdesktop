@@ -274,3 +274,65 @@ _features['profile-card-gaps'][:] = [
 		}
 		const auto wrap = item.divider.data();'''),
 ]
+
+_smtc = 'Telegram/lib_base/base/platform/'
+_win = _smtc + 'win/base_system_media_controls_win.cpp'
+telewhite_patch.FEATURES.append({
+    'id': 'media-cover-worker',
+    'title': 'encode Windows media artwork away from the UI thread',
+    'pieces': [
+        _insert(_win, '#include "base/weak_ptr.h"',
+            '\n#include <crl/crl_async.h>\n#include <crl/crl_on_main.h>'),
+        _insert(_smtc + 'base_platform_system_media_controls.h',
+            'private:\n\tstruct Private;', '''
+#ifdef Q_OS_WIN
+	void setThumbnailBytes(const QByteArray &bytes);
+#endif'''),
+        _patch(_win, '''auto thumbStream = winrt::Streams::InMemoryRandomAccessStream();
+	_private->iconDataWriter = winrt::Streams::DataWriter(thumbStream);
+
+	const auto bitmapRawData = [&] {
+		QByteArray bytes;
+		QBuffer buffer(&bytes);
+		buffer.open(QIODevice::WriteOnly);
+		thumbnail.save(&buffer, "JPG", 87);
+		buffer.close();
+		return std::vector<unsigned char>(bytes.begin(), bytes.end());
+	}();
+
+	WinRT::Try([&] {
+		_private->iconDataWriter.WriteBytes(bitmapRawData);''',
+            '''crl::async([=] {
+		constexpr auto kMaxSide = 512;
+		const auto cover = (thumbnail.width() > kMaxSide
+				|| thumbnail.height() > kMaxSide)
+			? thumbnail.scaled(
+				kMaxSide,
+				kMaxSide,
+				Qt::KeepAspectRatio,
+				Qt::SmoothTransformation)
+			: thumbnail;
+		auto bytes = QByteArray();
+		auto buffer = QBuffer(&bytes);
+		if (!buffer.open(QIODevice::WriteOnly)
+			|| !cover.save(&buffer, "JPG", 87)) {
+			return;
+		}
+		buffer.close();
+		crl::on_main(weak, [=, bytes = std::move(bytes)] {
+			setThumbnailBytes(bytes);
+		});
+	});
+}
+
+void SystemMediaControls::setThumbnailBytes(const QByteArray &bytes) {
+	const auto weak = base::make_weak(&_private->thumbnailGuard);
+	WinRT::Try([&] {
+		auto thumbStream = winrt::Streams::InMemoryRandomAccessStream();
+		_private->iconDataWriter = winrt::Streams::DataWriter(thumbStream);
+		_private->iconDataWriter.WriteBytes(
+			winrt::array_view<const uint8_t>(
+				reinterpret_cast<const uint8_t*>(bytes.constData()),
+				uint32_t(bytes.size())));'''),
+    ],
+})

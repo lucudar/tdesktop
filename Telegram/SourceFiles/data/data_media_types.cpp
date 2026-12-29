@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_media_types.h"
 
+#include "telewhite/telewhite_preview.h"
+
 #include "api/api_sending.h"
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
@@ -138,23 +140,13 @@ struct AlbumCounts {
 		not_null<const Image*> image,
 		ImageRoundRadius radius,
 		bool spoiler) {
-	const auto original = image->original();
-	if (original.width() * 20 < original.height()
-		|| original.height() * 20 < original.width()) {
-		return QImage();
-	}
 	const auto factor = style::DevicePixelRatio();
-	const auto size = st::dialogsMiniPreview * factor;
-	const auto scaled = original.scaled(
-		QSize(size, size),
-		Qt::KeepAspectRatioByExpanding,
-		Qt::SmoothTransformation);
-	auto square = scaled.copy(
-		(scaled.width() - size) / 2,
-		(scaled.height() - size) / 2,
-		size,
-		size
-	).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	auto square = Telewhite::SquarePreview(
+		image->original(),
+		st::dialogsMiniPreview * factor);
+	if (square.isNull()) {
+		return {};
+	}
 	if (spoiler) {
 		square = Images::BlurLargeImage(
 			std::move(square),

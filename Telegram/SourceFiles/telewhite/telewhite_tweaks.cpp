@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "telewhite/telewhite_font_warmup.h"
 #include "telewhite/telewhite_mods.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/effects/outline_segments.h"
@@ -345,10 +346,20 @@ void ApplyGhostSchedule(Api::SendAction &action) {
 
 void ApplyStyleTweaks() {
 	static auto applied = false;
-	if (applied || !Enabled(Mod::CompactChats)) {
+	if (applied) {
 		return;
 	}
 	applied = true;
+#ifdef Q_OS_WIN
+	WarmDialogFonts(
+		st::dialogsTextFont,
+		st::semiboldFont,
+		st::dialogsDateFont,
+		style::DevicePixelRatio());
+#endif // Q_OS_WIN
+	if (!Enabled(Mod::CompactChats)) {
+		return;
+	}
 
 	// What the compact row has less than the usual one, at 100% scale.
 	struct Shift {
