@@ -237,7 +237,7 @@ public:
 		FullMsgId context,
 		bool showInMediaView) override;
 	void listPaintEmpty(
-		Painter &p,
+		QPainter &p,
 		const Ui::ChatPaintContext &context) override;
 	QString listElementAuthorRank(
 		not_null<const HistoryView::Element*> view) override;
@@ -1042,7 +1042,7 @@ void NewsWidget::listOpenDocument(
 }
 
 void NewsWidget::listPaintEmpty(
-	Painter &p,
+	QPainter &p,
 	const Ui::ChatPaintContext &context) {
 }
 

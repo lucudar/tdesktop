@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "telewhite/telewhite_mods.h"
 #include "telewhite/telewhite_tweaks.h"
 #include "ui/style/style_core_scale.h"
+#include "ui/wrap/vertical_blocks.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/qt_object_factory.h"
 #include "ui/rp_widget.h"
@@ -201,30 +202,26 @@ inline constexpr auto kIosProfileCardGap = 12;
 		: kProfileCardGap);
 }
 
-// The rows of a stack: which of them are shown, which are cards and
-// which are gaps. Sets what gaps are shown, the first one of a run of
-// hidden rows wins.
-inline void ProfileCardGapsShown(
-		std::vector<bool> &shown,
-		const std::vector<bool> &cards,
-		const std::vector<bool> &gaps) {
-	const auto count = int(shown.size());
-	if ((int(cards.size()) != count) || (int(gaps.size()) != count)) {
-		return;
-	}
-	const auto card = [&](int from, int step) {
-		for (auto i = from + step; (i >= 0) && (i < count); i += step) {
-			if (shown[i]) {
-				return bool(cards[i]);
-			}
-		}
-		return false;
+[[nodiscard]] inline Ui::VerticalBlocks MakeProfileBlocks(
+		not_null<Ui::VerticalLayout*> layout,
+		int skip,
+		int duration) {
+	auto args = Ui::VerticalBlocks::Args{
+		.skip = skip,
+		.duration = duration,
 	};
-	for (auto i = 0; i != count; ++i) {
-		if (gaps[i]) {
-			shown[i] = card(i, -1) && card(i, 1);
-		}
+	if (GlassProfileShown()) {
+		args.partGap = ProfileCardGap();
+		args.wrapPart = [=](object_ptr<Ui::RpWidget> part) {
+			return WrapProfileCard(layout, std::move(part));
+		};
+		layout->paintRequest(
+		) | rpl::on_next([=](QRect clip) {
+			auto p = QPainter(layout.get());
+			PaintProfilePage(p, layout.get(), clip);
+		}, layout->lifetime());
 	}
+	return Ui::VerticalBlocks(layout, std::move(args));
 }
 
 } // namespace Telewhite

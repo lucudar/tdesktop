@@ -348,7 +348,7 @@ int NavRow::resizeGetHeight(int) {
 }
 
 void NavRow::paintEvent(QPaintEvent *e) {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 	const auto over = isOver() || isDown();
 	p.fillRect(e->rect(), over ? _st.textBgOver : _st.textBg);
 	paintRipple(p, 0, 0);
