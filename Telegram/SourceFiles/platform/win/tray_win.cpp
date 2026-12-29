@@ -213,6 +213,8 @@ void Tray::createIcon() {
 
 void Tray::destroyIcon() {
 	_icon = nullptr;
+	_lastIcon = QImage();
+	_lastToolTip = QString();
 }
 
 void Tray::updateIcon() {
@@ -226,19 +228,23 @@ void Tray::updateIcon() {
 		? nullptr
 		: &controller->sessionController()->session();
 
-	// Force Qt to use right icon size, not the larger one.
-	QIcon forTrayIcon;
-	forTrayIcon.addPixmap(
-		Tray::IconWithCounter(
-			CounterLayerArgs(
-				GetSystemMetrics(SM_CXSMICON),
-				Core::App().unreadBadge(),
-				Core::App().unreadBadgeMuted()),
-			true,
-			Core::App().settings().trayIconMonochrome(),
-			session && session->supportMode()));
-	_icon->updateIcon(forTrayIcon);
-	_icon->updateToolTip(Core::TrayIconToolTip());
+	const auto image = ImageIconWithCounter(
+		CounterLayerArgs(
+			GetSystemMetrics(SM_CXSMICON),
+			Core::App().unreadBadge(),
+			Core::App().unreadBadgeMuted()),
+		session && session->supportMode(),
+		true,
+		Core::App().settings().trayIconMonochrome());
+	if (_lastIcon != image) {
+		_lastIcon = image;
+		_icon->updateIcon(QIcon(Ui::PixmapFromImage(image)));
+	}
+	const auto text = Core::TrayIconToolTip();
+	if (_lastToolTip != text) {
+		_lastToolTip = text;
+		_icon->updateToolTip(text);
+	}
 }
 
 void Tray::createMenu() {

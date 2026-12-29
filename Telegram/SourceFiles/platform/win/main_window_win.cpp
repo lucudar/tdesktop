@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/win/main_window_win.h"
 
 #include "platform/platform_specific.h"
+#include "telewhite/telewhite_icon.h"
+#include "ui/style/style_core.h"
 #include "platform/win/tray_win.h"
 #include "platform/win/windows_dlls.h"
 #include "platform/win/integration_win.h"
@@ -325,9 +327,23 @@ bool EventFilter::mainWindowEvent(
 } // namespace
 
 struct MainWindow::Private {
+	struct IconState {
+		QSize small;
+		QSize big;
+		int generation = 0;
+		int palette = 0;
+		int counter = 0;
+		bool muted = false;
+		bool support = false;
+		bool overlay = false;
+
+		bool operator==(const IconState &) const = default;
+	};
+
 	explicit Private(not_null<MainWindow*> window) : filter(window) {
 	}
 
+	std::optional<IconState> icons;
 	EventFilter filter;
 	ComPtr<ViewManagement::IUIViewSettings> viewSettings;
 };
@@ -586,10 +602,10 @@ bool MainWindow::isActiveForTrayMenu() {
 }
 
 void MainWindow::unreadCounterChangedHook() {
-	updateTaskbarAndIconCounters();
+	updateTaskbarAndIconCounters(false);
 }
 
-void MainWindow::updateTaskbarAndIconCounters() {
+void MainWindow::updateTaskbarAndIconCounters(bool force) {
 	const auto counter = Core::App().unreadBadge();
 	const auto muted = Core::App().unreadBadgeMuted();
 	const auto controller = sessionController();
@@ -603,38 +619,62 @@ void MainWindow::updateTaskbarAndIconCounters() {
 		GetSystemMetrics(SM_CYICON));
 	const auto supportMode = session && session->supportMode();
 
-	auto iconSmallPixmap16 = Tray::IconWithCounter(
-		Tray::CounterLayerArgs(16, counter, muted),
-		true,
-		false,
-		supportMode);
-	auto iconSmallPixmap32 = Tray::IconWithCounter(
-		Tray::CounterLayerArgs(32, counter, muted),
-		true,
-		false,
-		supportMode);
-	QIcon iconSmall, iconBig;
-	iconSmall.addPixmap(iconSmallPixmap16);
-	iconSmall.addPixmap(iconSmallPixmap32);
-	const auto integration = &Platform::WindowsIntegration::Instance();
-	const auto taskbarList = integration->taskbarList();
-	const auto bigCounter = taskbarList ? 0 : counter;
-	iconBig.addPixmap(Tray::IconWithCounter(
-		Tray::CounterLayerArgs(32, bigCounter, muted),
-		false,
-		false,
-		supportMode));
-	iconBig.addPixmap(Tray::IconWithCounter(
-		Tray::CounterLayerArgs(64, bigCounter, muted),
-		false,
-		false,
-		supportMode));
-
-	destroyCachedIcons();
-	_iconSmall = NativeIcon(iconSmall, iconSizeSmall);
-	_iconBig = NativeIcon(iconBig, iconSizeBig);
+	const auto taskbarList = WindowsIntegration::Instance().taskbarList();
+	const auto state = Private::IconState{
+		.small = iconSizeSmall,
+		.big = iconSizeBig,
+		.generation = Telewhite::ThemedLogoGeneration(),
+		.palette = style::PaletteVersion(),
+		.counter = counter,
+		.muted = (counter > 0) && muted,
+		.support = supportMode,
+		.overlay = (taskbarList != nullptr),
+	};
+	const auto &previous = _private->icons;
+	if (!force && previous == state) {
+		return;
+	}
+	// With a separate taskbar overlay, a changed count only affects
+	// the small window icon. Keep the large native handle in place.
+	const auto refreshBig = force
+		|| !taskbarList
+		|| !previous
+		|| !previous->overlay
+		|| previous->big != state.big
+		|| previous->generation != state.generation
+		|| previous->support != state.support;
+	_private->icons = state;
+	const auto icon = [&](bool small) {
+		auto result = QIcon();
+		const auto pixels = small ? 16 : 32;
+		const auto badge = (small || !taskbarList) ? counter : 0;
+		for (const auto size : { pixels, pixels * 2 }) {
+			result.addPixmap(Tray::IconWithCounter(
+				Tray::CounterLayerArgs(size, badge, muted),
+				small,
+				false,
+				supportMode));
+		}
+		return NativeIcon(result, small ? iconSizeSmall : iconSizeBig);
+	};
+	const auto oldSmall = std::exchange(_iconSmall, icon(true));
 	SendMessage(_hWnd, WM_SETICON, ICON_SMALL, (LPARAM)_iconSmall);
-	SendMessage(_hWnd, WM_SETICON, ICON_BIG, (LPARAM)(_iconBig ? _iconBig : _iconSmall));
+	if (refreshBig) {
+		const auto oldBig = std::exchange(_iconBig, icon(false));
+		SendMessage(
+			_hWnd,
+			WM_SETICON,
+			ICON_BIG,
+			(LPARAM)(_iconBig ? _iconBig : _iconSmall));
+		if (oldBig) {
+			DestroyIcon(oldBig);
+		}
+	}
+	if (oldSmall) {
+		DestroyIcon(oldSmall);
+	}
+	const auto oldOverlay = std::exchange(_iconOverlay, nullptr);
+	auto failed = !_iconSmall || !_iconBig;
 	if (taskbarList) {
 		if (counter > 0) {
 			const auto pixmap = [&](int size) {
@@ -649,9 +689,21 @@ void MainWindow::updateTaskbarAndIconCounters() {
 		const auto description = (counter > 0)
 			? tr::lng_unread_bar(tr::now, lt_count, counter).toStdWString()
 			: std::wstring();
-		taskbarList->SetOverlayIcon(_hWnd, _iconOverlay, description.c_str());
+		const auto result = taskbarList->SetOverlayIcon(
+			_hWnd,
+			_iconOverlay,
+			description.c_str());
+		failed = failed || FAILED(result) || (counter > 0 && !_iconOverlay);
 	}
-	SetWindowPos(_hWnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	if (oldOverlay) {
+		DestroyIcon(oldOverlay);
+	}
+	if (failed) {
+		_private->icons = std::nullopt;
+	}
+	if (force) {
+		SetWindowPos(_hWnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
 }
 
 void MainWindow::initHook() {

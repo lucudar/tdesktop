@@ -11,6 +11,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/unique_qptr.h"
 
+#include <QtGui/QImage>
+
 namespace Window {
 struct CounterLayerArgs;
 } // namespace Window
@@ -62,6 +64,8 @@ public:
 	[[nodiscard]] static QString QuitJumpListIconPath();
 
 private:
+	QImage _lastIcon;
+	QString _lastToolTip;
 	base::unique_qptr<QPlatformSystemTrayIcon> _icon;
 	base::unique_qptr<Ui::PopupMenu> _menu;
 

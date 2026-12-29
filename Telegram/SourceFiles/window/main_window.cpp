@@ -438,11 +438,28 @@ MainWindow::MainWindow(not_null<Controller*> controller)
 		updatePalette();
 	}, lifetime());
 
+	const auto updateCounters = [=] {
+		if (Core::Quitting()) {
+			return;
+		}
+		unreadCounterChangedHook();
+		Core::App().tray().updateIconCounters();
+	};
+#ifdef Q_OS_WIN
+	// Explorer can stall a synchronous badge update. Collapse a burst
+	// into a single call with the latest count, without delaying the title.
+	const auto counters = lifetime().make_state<base::Timer>(updateCounters);
+#endif // Q_OS_WIN
 	Core::App().unreadBadgeChanges(
 	) | rpl::on_next([=] {
 		updateTitle();
-		unreadCounterChangedHook();
-		Core::App().tray().updateIconCounters();
+#ifdef Q_OS_WIN
+		if (!counters->isActive()) {
+			counters->callOnce(120);
+		}
+#else // Q_OS_WIN
+		updateCounters();
+#endif // Q_OS_WIN
 	}, lifetime());
 
 	Core::App().settings().workModeChanges(
