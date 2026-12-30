@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/info_top_bar.h"
 
+#include "telewhite/telewhite_frame.h"
+
+#include "telewhite/telewhite_surface.h"
+
 #include "boxes/delete_messages_box.h"
 #include "dialogs/ui/dialogs_stories_list.h"
 #include "info/profile/info_profile_values.h"
@@ -506,7 +510,16 @@ void TopBar::updateStoriesGeometry(int newWidth) {
 void TopBar::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 
-	if (!_roundRect) {
+	if (Telewhite::GlassUiEnabled()) {
+		if (!_roundRect) {
+			p.fillRect(e->rect(), _st.bg);
+		}
+		Telewhite::SheetFrame::PaintUnder(this, p, e->rect());
+		Telewhite::GlassSurface(
+			rect(),
+			st::roundRadiusLarge,
+			Telewhite::SurfaceKind::Bar).paint(p, _st.bg->c);
+	} else if (!_roundRect) {
 		p.fillRect(e->rect(), _st.bg);
 	} else {
 		_roundRect->paintSomeRounded(

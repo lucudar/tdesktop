@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "calls/group/calls_volume_item.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "calls/group/calls_group_common.h"
 #include "ui/effects/animation_value.h"
 #include "ui/effects/cross_line.h"
@@ -99,7 +101,11 @@ MenuVolumeItem::MenuVolumeItem(
 			= _crossLineAnimation.value((!volume) ? 1. : 0.);
 
 		const auto selected = isSelected();
-		p.fillRect(clip, selected ? st.itemBgOver : st.itemBg);
+		if (Telewhite::GlassMenuItem(this)) {
+			Telewhite::PaintMenuItem(p, this, height(), st, selected, [] {});
+		} else {
+			p.fillRect(clip, selected ? st.itemBgOver : st.itemBg);
+		}
 
 		const auto mutePen = anim::color(
 			unmuteColor(),

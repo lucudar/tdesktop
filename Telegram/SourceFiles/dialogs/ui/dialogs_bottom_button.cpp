@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_bottom_button.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "ui/effects/radial_animation.h"
 #include "ui/color_contrast.h"
 #include "ui/painter.h"
@@ -181,7 +183,18 @@ void BottomButton::paintEvent(QPaintEvent *e) {
 
 	auto r = QRect(0, height() - _st.height, width(), _st.height);
 
-	if (_hasTextIcon && _quiet) {
+	if (Telewhite::GlassUiEnabled() && (!_hasTextIcon || _quiet)) {
+		p.fillRect(r, st::dialogsBg);
+		const auto surface = Telewhite::GlassSurface(
+			r, st::roundRadiusLarge, Telewhite::SurfaceKind::Bar);
+		const auto &color = _hasTextIcon
+			? (over ? st::dialogsRippleBg : st::dialogsBgOver)
+			: (over ? _st.overBgColor : _st.bgColor);
+		surface.paint(p, color->c, over);
+		if (!isDisabled()) {
+			surface.clipped(p, [&] { paintRipple(p, 0, 0); });
+		}
+	} else if (_hasTextIcon && _quiet) {
 		p.fillRect(r, over ? st::dialogsRippleBg : st::dialogsBgOver);
 		if (!isDisabled()) {
 			const auto color = anim::with_alpha(st::groupCallLive2->c, .12);

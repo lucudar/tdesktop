@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/player/media_player_widget.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "data/data_document.h"
@@ -288,7 +290,13 @@ void Widget::setupRightControls() {
 		const auto fill = clip.intersected(
 			{ icon.width(), 0, raw->width() - icon.width(), raw->height() });
 		if (!fill.isEmpty()) {
-			p.fillRect(fill, st::mediaPlayerBg);
+			if (Telewhite::GlassUiEnabled()) {
+				const auto offset = raw->mapTo(this, QPoint());
+				p.translate(-offset);
+				paintBarBackground(p, fill.translated(offset));
+			} else {
+				p.fillRect(fill, st::mediaPlayerBg);
+			}
 		}
 	}, raw->lifetime());
 	_rightControls->show(anim::type::instant);
@@ -452,10 +460,24 @@ void Widget::updateControlsWrapVisibility() {
 
 void Widget::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
-	auto fill = e->rect().intersected(
-		QRect(0, 0, width(), st::mediaPlayerHeight + st::lineWidth));
-	if (!fill.isEmpty()) {
-		p.fillRect(fill, st::mediaPlayerBg);
+	paintBarBackground(p, e->rect());
+}
+
+void Widget::paintBarBackground(QPainter &p, QRect clip) const {
+	const auto bar = QRect(0, 0, width(), st::mediaPlayerHeight + st::lineWidth);
+	const auto fill = clip.intersected(bar);
+	if (fill.isEmpty()) {
+		return;
+	}
+	p.fillRect(fill, st::mediaPlayerBg);
+	if (Telewhite::GlassUiEnabled()) {
+		p.save();
+		p.setClipRect(fill, Qt::IntersectClip);
+		Telewhite::GlassSurface(
+			bar,
+			st::roundRadiusLarge,
+			Telewhite::SurfaceKind::Bar).paint(p, st::mediaPlayerBg->c);
+		p.restore();
 	}
 }
 

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_suggestions.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "api/api_chat_participants.h"
 #include "api/api_peer_search.h"
 #include "apiwrap.h"
@@ -928,7 +930,14 @@ void Suggestions::ObjectListController::setupPlainDivider(
 		label->moveToLeft(x, y, size.width());
 	}, raw->lifetime());
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(raw).fillRect(clip, st::searchedBarBg);
+		auto p = QPainter(raw);
+		p.setClipRect(clip, Qt::IntersectClip);
+		Telewhite::PaintSectionSurface(
+			p,
+			raw->rect(),
+			st::roundRadiusLarge,
+			st::dialogsBg,
+			st::searchedBarBg->c);
 	}, raw->lifetime());
 
 	delegate()->peerListSetAboveWidget(std::move(result));
@@ -996,7 +1005,14 @@ void Suggestions::ObjectListController::setupExpandDivider(
 	}, raw->lifetime());
 
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(raw).fillRect(clip, st::searchedBarBg);
+		auto p = QPainter(raw);
+		p.setClipRect(clip, Qt::IntersectClip);
+		Telewhite::PaintSectionSurface(
+			p,
+			raw->rect(),
+			st::roundRadiusLarge,
+			st::dialogsBg,
+			st::searchedBarBg->c);
 	}, raw->lifetime());
 
 	delegate()->peerListSetAboveWidget(std::move(result));
@@ -1118,7 +1134,14 @@ void RecentsController::setupDivider() {
 		label->moveToLeft(x, y, size.width());
 	}, raw->lifetime());
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(raw).fillRect(clip, st::searchedBarBg);
+		auto p = QPainter(raw);
+		p.setClipRect(clip, Qt::IntersectClip);
+		Telewhite::PaintSectionSurface(
+			p,
+			raw->rect(),
+			st::roundRadiusLarge,
+			st::dialogsBg,
+			st::searchedBarBg->c);
 	}, raw->lifetime());
 
 	delegate()->peerListSetAboveWidget(std::move(result));

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/player/media_player_dropdown.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "base/invoke_queued.h"
 #include "base/timer.h"
 #include "lang/lang_keys.h"
@@ -124,7 +126,14 @@ SpeedSliderItem::SpeedSliderItem(
 	) | rpl::on_next([=](const QRect &clip) {
 		auto p = QPainter(this);
 
-		p.fillRect(clip, _st.dropdown.menu.itemBg);
+		if (Telewhite::GlassUiEnabled()) {
+			Telewhite::GlassSurface(
+				rect(),
+				st::roundRadiusLarge,
+				Telewhite::SurfaceKind::Row).paint(p, _st.dropdown.menu.itemBg->c);
+		} else {
+			p.fillRect(clip, _st.dropdown.menu.itemBg);
+		}
 
 		const auto left = (_st.sliderPadding.left() - _text.maxWidth()) / 2;
 		const auto top = _st.dropdown.menu.itemPadding.top();
@@ -391,6 +400,14 @@ void Dropdown::paintEvent(QPaintEvent *e) {
 
 	// draw shadow
 	auto shadowedRect = rect().marginsRemoved(getMargin());
+	if (Telewhite::GlassUiEnabled()) {
+		shadowedRect.setTop(0);
+		Telewhite::GlassSurface(
+			shadowedRect,
+			st::roundRadiusLarge,
+			Telewhite::SurfaceKind::Panel).paint(p, st::menuBg->c);
+		return;
+	}
 	auto shadowedSides = RectPart::Left | RectPart::Right | RectPart::Bottom;
 	Ui::Shadow::paint(p, shadowedRect, width(), st::roundShadowRadius8px, shadowedSides);
 	const auto &corners = Ui::CachedCornerPixmaps(Ui::MenuCorners);

@@ -505,6 +505,7 @@ void ApplyDesignNow(bool repaint) {
 	tuning.blurRadius = 1 + blur / 10;
 	tuning.tint = tint / 100.;
 	tuning.shine = shine / 50.;
+	tuning.uiRadius = OptionNow(Option::UiRadius);
 	++tuning.revision;
 	const auto app = QCoreApplication::instance();
 	if (!app) {
@@ -582,30 +583,6 @@ void ApplyDesignNow(bool repaint) {
 
 void ApplyDesign() {
 	ApplyDesignNow(false);
-}''',
-            },
-            {
-                'file': GLASS,
-                'find': r'''inline constexpr auto kGlassBarTint = 0.72;
-inline constexpr auto kGlassCircleTint = 0.9;''',
-                'replace': r'''inline constexpr auto kGlassBarTint = 0.72;
-inline constexpr auto kGlassCircleTint = 0.9;
-
-// The design studio values, set by Telewhite::ApplyDesign().
-struct GlassTuning {
-	double tint = kGlassBarTint;
-	double shine = 1.;
-	int blurRadius = 6;
-	quint64 revision = 0;
-};
-
-[[nodiscard]] inline GlassTuning &GlassTuningRef() {
-	static auto result = GlassTuning();
-	return result;
-}
-
-[[nodiscard]] inline int GlassShineAlpha(int alpha) {
-	return std::clamp(int(alpha * GlassTuningRef().shine), 0, 255);
 }''',
             },
             {

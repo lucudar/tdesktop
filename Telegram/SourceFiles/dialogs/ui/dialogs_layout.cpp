@@ -1473,11 +1473,18 @@ void PaintCollapsedRow(
 		const QString &text,
 		int unread,
 		const PaintContext &context) {
-	p.fillRect(
-		QRect{ 0, 0, context.width, st::dialogsImportantBarHeight },
-		context.selected ? st::dialogsBgOver : context.currentBg);
-
+	const auto bounds = QRect(0, 0, context.width, st::dialogsImportantBarHeight);
+	const auto bg = context.selected ? st::dialogsBgOver : context.currentBg;
+	if (!Telewhite::PaintGlassRow(
+			p, bounds, bg, context.currentBg, context.selected, false)) {
+		p.fillRect(bounds, bg);
+	}
+	p.save();
+	if (const auto path = Telewhite::GlassRowClip(bounds); !path.isEmpty()) {
+		p.setClipPath(path, Qt::IntersectClip);
+	}
 	row.paintRipple(p, 0, 0, context.width);
+	p.restore();
 
 	const auto unreadTop = (st::dialogsImportantBarHeight - st::dialogsUnreadHeight) / 2;
 	if (!context.narrow || !folder) {

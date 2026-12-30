@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/menu/history_view_poll_menu.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "api/api_polls.h"
 #include "api/api_toggling_media.h"
 #include "apiwrap.h"
@@ -142,7 +144,9 @@ int VotersItem::contentHeight() const {
 }
 
 void VotersItem::paint(QPainter &p) {
-	p.fillRect(0, 0, width(), _height, _st.itemBg);
+	if (!Telewhite::GlassMenuItem(this)) {
+		p.fillRect(0, 0, width(), _height, _st.itemBg);
+	}
 
 	const auto votesText = tr::lng_polls_votes_count(
 		tr::now,

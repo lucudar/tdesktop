@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/peer_list_box.h"
 
+#include "telewhite/telewhite_surface.h"
+
+#include "telewhite/telewhite_frame.h"
+
 #include "base/qt/qt_key_modifiers.h"
 #include "base/unixtime.h"
 #include "boxes/peer_list_section_headers.h"
@@ -1713,8 +1717,10 @@ void PeerListContent::paintEvent(QPaintEvent *e) {
 	const auto yTo = clip.y() + clip.height() - rowsTopCached;
 	const auto count = shownRowsCount();
 	if (_mode != Mode::Custom) {
-		auto fill = QRegion(clip);
-		if (count > 0 && !sectionsShown()) {
+		const auto frosted = Telewhite::GlassUiEnabled()
+			&& Telewhite::SheetFrame::PaintUnder(this, p, clip);
+		auto fill = frosted ? QRegion() : QRegion(clip);
+		if (!Telewhite::GlassUiEnabled() && count > 0 && !sectionsShown()) {
 			const auto [from, to] = Ui::RowsInRange(
 				yFrom,
 				yTo,
@@ -2172,9 +2178,13 @@ crl::time PeerListContent::paintRow(
 				paintRowContent(q, now, index, false, 0);
 				const auto statusRect = row->statusIconRect();
 				if (!statusRect.isEmpty()) {
+					if (Telewhite::GlassUiEnabled()) {
+						q.setCompositionMode(QPainter::CompositionMode_Clear);
+					}
 					q.fillRect(statusRect, st.button.textBg);
 				}
-			});
+			},
+			Telewhite::GlassUiEnabled());
 		if (!row->statusIconRect().isEmpty()) {
 			row->paintStatusIcon(p, now, false);
 		}
@@ -2210,8 +2220,19 @@ void PeerListContent::paintRowContent(
 		}
 	});
 
-	p.fillRect(0, 0, outerWidth, _rowHeight, bg);
-	row->paintRipple(p, st, 0, 0, outerWidth);
+	if (Telewhite::GlassUiEnabled() && _mode != Mode::Custom) {
+		const auto bounds = QRect(0, 0, outerWidth, _rowHeight);
+		Telewhite::PaintSurfaceRow(
+			p,
+			bounds,
+			st::roundRadiusLarge,
+			st.button.textBgOver->c,
+			selected,
+			[&] { row->paintRipple(p, st, 0, 0, outerWidth); });
+	} else {
+		p.fillRect(0, 0, outerWidth, _rowHeight, bg);
+		row->paintRipple(p, st, 0, 0, outerWidth);
+	}
 	row->paintUserpic(
 		p,
 		st,

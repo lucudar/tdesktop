@@ -31,18 +31,28 @@ public:
 			uint64 rowId,
 			QSize physicalSize,
 			int ratio,
-			PaintToImage &&paintToImage) {
+			PaintToImage &&paintToImage,
+			bool transparent = false) {
 		if ((_images.size() > kLimit || _memory > kMemoryLimit)
 			&& !_images.contains(rowId)) {
 			clear();
 		}
+		const auto format = transparent
+			? QImage::Format_ARGB32_Premultiplied
+			: QImage::Format_RGB32;
 		if (const auto i = _images.find(rowId)
-			; i != end(_images) && i->second.size() == physicalSize) {
+			; i != end(_images)
+			&& i->second.size() == physicalSize
+			&& i->second.format() == format
+			&& i->second.devicePixelRatio() == ratio) {
 			p.drawImage(0, 0, i->second);
 			return;
 		}
-		auto image = QImage(physicalSize, QImage::Format_RGB32);
+		auto image = QImage(physicalSize, format);
 		image.setDevicePixelRatio(ratio);
+		if (transparent) {
+			image.fill(Qt::transparent);
+		}
 		paintToImage(image);
 		p.drawImage(0, 0, image);
 		auto &slot = _images[rowId];

@@ -181,12 +181,13 @@ public:
 	[[nodiscard]] static bool PaintBody(
 			QWidget *layer,
 			QPainter &p,
-			const QRegion &region) {
+			const QRegion &region,
+			bool content = false) {
 		const auto object = layer
 			? layer->property(kFrameProperty).value<QObject*>()
 			: nullptr;
 		const auto frame = static_cast<SheetFrame*>(object);
-		if (!frame || frame->_opaque || !frame->refresh()) {
+		if (!frame || (frame->_opaque && !content) || !frame->refresh()) {
 			return false;
 		}
 		if (frame->_body.isNull()) {
@@ -202,10 +203,34 @@ public:
 			}
 		}
 		p.save();
-		p.setClipRegion(region);
+		p.setClipRegion(region, Qt::IntersectClip);
 		p.drawImage(0, 0, frame->_body);
 		p.restore();
 		return true;
+	}
+
+	// Info and Settings are opaque children of their layer. Reuse its
+	// frosted image in layer coordinates, including on partial paints.
+	static bool PaintUnder(QWidget *widget, QPainter &p, QRect clip) {
+		if (clip.isEmpty() || !SheetGlassEnabled()) {
+			return false;
+		}
+		for (auto parent = widget->parentWidget()
+				; parent
+				; parent = parent->parentWidget()) {
+			if (parent->property(kFrameProperty).isValid()) {
+				const auto offset = widget->mapTo(parent, QPoint());
+				p.save();
+				p.translate(-offset);
+				const auto result = PaintBody(
+					parent, p, QRegion(clip.translated(offset)), true);
+				p.restore();
+				return result;
+			} else if (parent->isWindow()) {
+				break;
+			}
+		}
+		return false;
 	}
 
 protected:

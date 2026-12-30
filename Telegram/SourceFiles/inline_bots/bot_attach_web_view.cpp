@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "inline_bots/bot_attach_web_view.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "api/api_blocked_peers.h"
 #include "api/api_common.h"
 #include "api/api_sending.h"
@@ -770,13 +772,11 @@ BotAction::BotAction(
 
 void BotAction::paint(QPainter &p) {
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
-	p.fillRect(0, 0, width(), _height, selected ? _st.itemBgOver : _st.itemBg);
-	if (isEnabled()) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		if (isEnabled()) {
+			paintRipple(p, 0, 0);
+		}
+	});
 
 	p.setPen(selected ? _st.itemFgOver : _st.itemFg);
 	_text.drawLeftElided(

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/info_content_widget.h"
 
+#include "telewhite/telewhite_frame.h"
+
 #include "api/api_who_reacted.h"
 #include "boxes/peer_list_box.h"
 #include "data/data_channel.h"

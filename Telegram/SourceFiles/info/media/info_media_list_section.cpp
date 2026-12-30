@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/media/info_media_list_section.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "layout/layout_selection.h"
 #include "storage/storage_shared_media.h"
 #include "ui/rect.h"
@@ -364,8 +366,16 @@ void ListSection::paintFloatingHeader(
 		bottom() - header + headerTop);
 	p.save();
 	p.resetTransform();
-	p.setOpacity(kFloatingHeaderAlpha);
-	p.fillRect(QRect(0, floatingTop, outerWidth, header), st::boxBg);
+	const auto bounds = QRect(0, floatingTop, outerWidth, header);
+	if (Telewhite::GlassUiEnabled()) {
+		Telewhite::GlassSurface(
+			bounds.adjusted(st::lineWidth, 0, -st::lineWidth, 0),
+			st::roundRadiusLarge,
+			Telewhite::SurfaceKind::Hint).paint(p, st::boxBg->c);
+	} else {
+		p.setOpacity(kFloatingHeaderAlpha);
+		p.fillRect(bounds, st::boxBg);
+	}
 	p.setOpacity(1.0);
 	p.setPen(st::infoMediaHeaderFg);
 	_header.drawLeftElided(

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/bank_card_click_handler.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "core/click_handler_types.h"
 #include "data/data_session.h"
 #include "lang/lang_keys.h"
@@ -148,10 +150,9 @@ void ResolveBankCardAction::paintEvent(QPaintEvent *e) {
 
 	const auto selected = false;
 	const auto height = contentHeight();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
+	if (!Telewhite::GlassMenuItem(this)) {
 		p.fillRect(0, 0, width(), height, _st.itemBg);
 	}
-	p.fillRect(0, 0, width(), height, selected ? _st.itemBgOver : _st.itemBg);
 
 	{
 		p.setPen(selected ? _st.itemFgShortcutOver : _st.itemFgShortcut);

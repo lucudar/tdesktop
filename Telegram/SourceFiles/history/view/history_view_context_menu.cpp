@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_context_menu.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "api/api_attached_stickers.h"
 #include "api/api_editing.h"
 #include "api/api_global_privacy.h"
@@ -237,13 +239,11 @@ void RevertAction::resizeToMenuWidth(int width) {
 
 void RevertAction::paint(QPainter &p) {
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
-	p.fillRect(0, 0, width(), _height, selected ? _st.itemBgOver : _st.itemBg);
-	if (isEnabled()) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		if (isEnabled()) {
+			paintRipple(p, 0, 0);
+		}
+	});
 
 	const auto normalHeight = _st.itemPadding.top()
 		+ _st.itemStyle.font->height

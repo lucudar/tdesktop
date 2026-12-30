@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_agent_model_menu.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "api/api_agent_providers.h"
 #include "apiwrap.h"
 #include "base/timer.h"
@@ -527,7 +529,12 @@ void ModelsList::paintRow(
 	const auto &st = st::historyAgentModelMenu.menu;
 	const auto &padding = st::historyAgentModelMenuRowPadding;
 	const auto outer = width();
-	if (selected) {
+	if (selected && Telewhite::GlassUiEnabled()) {
+		Telewhite::GlassSurface(
+			QRect(0, top, outer, _rowHeight),
+			st::roundRadiusLarge,
+			Telewhite::SurfaceKind::Row).paint(p, st.itemBgOver->c, true);
+	} else if (selected) {
 		p.fillRect(0, top, outer, _rowHeight, st.itemBgOver);
 	}
 	auto left = padding.left();

@@ -351,7 +351,7 @@ _place(
 
 	// Telewhite, batch 66: in a glass box a band from edge to edge
 	// cut the sheet in two, hairlines with insets are there.
-	if (Telewhite::InsideGlassSheet(this)) {
+	if (Telewhite::InsideGlassSheet(this) || Telewhite::InsideSettingsPage(this)) {
 		auto color = (_st.bg->c.lightnessF() < 0.5)
 			? QColor(255, 255, 255)
 			: QColor(0, 0, 0);

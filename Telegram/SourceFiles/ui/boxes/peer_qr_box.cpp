@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/boxes/peer_qr_box.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "base/timer.h"
 #include "base/unixtime.h"
 #include "base/weak_qptr.h"
@@ -321,11 +323,9 @@ void AboutAction::handleKeyPress(not_null<QKeyEvent*> e) {
 void AboutAction::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
-	p.fillRect(0, 0, width(), _height, selected ? _st.itemBgOver : _st.itemBg);
-	paintRipple(p, 0, 0);
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		paintRipple(p, 0, 0);
+	});
 	if (_icon) {
 		_icon->paint(
 			p,

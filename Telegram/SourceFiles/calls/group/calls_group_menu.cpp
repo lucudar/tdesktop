@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "calls/group/calls_group_menu.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "base/unixtime.h"
 #include "calls/group/ui/calls_group_recording_box.h"
 #include "calls/group/calls_group_call.h"
@@ -134,13 +136,11 @@ JoinAsAction::JoinAsAction(
 void JoinAsAction::paint(QPainter &p) {
 	const auto selected = isSelected();
 	const auto height = contentHeight();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), height, _st.itemBg);
-	}
-	p.fillRect(0, 0, width(), height, selected ? _st.itemBgOver : _st.itemBg);
-	if (isEnabled()) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, height, _st, selected, [&] {
+		if (isEnabled()) {
+			paintRipple(p, 0, 0);
+		}
+	});
 
 	const auto &padding = st::groupCallJoinAsPadding;
 	_peer->paintUserpic(
@@ -259,13 +259,11 @@ RecordingAction::RecordingAction(
 void RecordingAction::paint(QPainter &p) {
 	const auto selected = isSelected();
 	const auto height = contentHeight();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), height, _st.itemBg);
-	}
-	p.fillRect(0, 0, width(), height, selected ? _st.itemBgOver : _st.itemBg);
-	if (isEnabled()) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, height, _st, selected, [&] {
+		if (isEnabled()) {
+			paintRipple(p, 0, 0);
+		}
+	});
 	const auto smallTop = st::groupCallRecordingTimerPadding.top();
 	const auto textTop = _startAt ? smallTop : _st.itemPadding.top();
 	p.setPen(selected ? _st.itemFgOver : _st.itemFg);

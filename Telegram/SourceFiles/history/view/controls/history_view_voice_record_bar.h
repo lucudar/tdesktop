@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "api/api_common.h"
+
+#include "telewhite/telewhite_glass.h"
 #include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "history/view/controls/compose_controls_common.h"
@@ -283,6 +285,7 @@ private:
 	rpl::lifetime _recordingLifetime;
 
 	std::optional<Ui::RoundRect> _backgroundRect;
+	Telewhite::GlassBackdropCache _glassBackdrop;
 	Ui::Animations::Simple _showLockAnimation;
 	Ui::Animations::Simple _lockToStopAnimation;
 	Ui::Animations::Simple _showListenAnimation;

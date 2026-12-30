@@ -3756,7 +3756,14 @@ void VoiceRecordBar::paintEvent(QPaintEvent *e) {
 	if (_showAnimation.animating()) {
 		p.setOpacity(showAnimationRatio());
 	}
-	if (_backgroundRect) {
+	if (Telewhite::GlassUiEnabled()) {
+		if (!Telewhite::PaintGlassBar(p, this, rect(), _glassBackdrop, _st.bg->c, false)) {
+			Telewhite::GlassSurface(
+				rect(),
+				st::roundRadiusLarge,
+				Telewhite::SurfaceKind::Bar).paint(p, _st.bg->c);
+		}
+	} else if (_backgroundRect) {
 		_backgroundRect->paint(p, rect());
 	} else {
 		p.fillRect(e->rect(), _st.bg);

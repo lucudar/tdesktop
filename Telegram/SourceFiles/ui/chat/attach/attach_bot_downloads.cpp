@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/attach/attach_bot_downloads.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "lang/lang_keys.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/text/format_values.h"
@@ -108,13 +110,11 @@ Action::Action(
 
 void Action::paint(QPainter &p) {
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
-	p.fillRect(0, 0, width(), _height, selected ? _st.itemBgOver : _st.itemBg);
-	if (isEnabled()) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		if (isEnabled()) {
+			paintRipple(p, 0, 0);
+		}
+	});
 
 	p.setPen(selected ? _st.itemFgOver : _st.itemFg);
 	_name.drawLeftElided(

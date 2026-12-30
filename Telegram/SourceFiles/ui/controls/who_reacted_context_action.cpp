@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/who_reacted_context_action.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "base/call_delayed.h"
 #include "lang/lang_keys.h"
 #include "ui/chat/group_call_userpics.h"
@@ -444,14 +446,11 @@ void Action::populateSubmenu() {
 void Action::paint(QPainter &p) {
 	const auto enabled = isEnabled();
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
-	const auto &bg = selected ? _st.itemBgOver : _st.itemBg;
-	p.fillRect(0, 0, width(), _height, bg);
-	if (enabled) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		if (enabled) {
+			paintRipple(p, 0, 0);
+		}
+	});
 	if (!_custom && !_content.singleCustomEntityData.isEmpty()) {
 		_custom = _customEmojiFactory(
 			_content.singleCustomEntityData,
@@ -685,10 +684,9 @@ void WhenAction::resolveMinWidth() {
 void WhenAction::paint(QPainter &p) {
 	const auto loading = !isEnabled() && _content.participants.empty();
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
+	if (!Telewhite::GlassMenuItem(this)) {
 		p.fillRect(0, 0, width(), _height, _st.itemBg);
 	}
-	p.fillRect(0, 0, width(), _height, _st.itemBg);
 	const auto &icon = (_content.type == WhoReadType::Edited)
 		? (selected ? st::whenEditedOver : st::whenEdited)
 		: (_content.type == WhoReadType::Original)
@@ -1072,14 +1070,12 @@ void WhoReactedEntryAction::paint(QPainter &&p) {
 	const auto badgeShown = closeAffordanceActive();
 	const auto closeHovered = badgeShown && _closeHovered;
 	const auto selected = isSelected() && !closeHovered;
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		if (enabled && (!_closeRippleActive || _closeRect.isEmpty())) {
+			paintRipple(p, 0, 0);
+		}
+	});
 	const auto bg = selected ? _st.itemBgOver : _st.itemBg;
-	p.fillRect(0, 0, width(), _height, bg);
-	if (enabled && (!_closeRippleActive || _closeRect.isEmpty())) {
-		paintRipple(p, 0, 0);
-	}
 	const auto photoSize = st::defaultWhoRead.photoSize;
 	const auto photoLeft = st::defaultWhoRead.photoLeft;
 	const auto photoTop = (height() - photoSize) / 2;

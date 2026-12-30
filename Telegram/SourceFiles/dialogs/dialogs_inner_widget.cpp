@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "api/api_chat_filters.h"
 #include "api/api_feed_events.h"
 #include "api/api_read_metrics.h"
@@ -1715,8 +1717,18 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				for (; from < to; ++from) {
 					const auto &result = _hashtagResults[from];
 					bool selected = (from == (isPressed() ? _hashtagPressed : _hashtagSelected));
-					p.fillRect(0, 0, fullWidth, st::mentionHeight, selected ? st::mentionBgOver : currentBg());
+					const auto bounds = QRect(0, 0, fullWidth, st::mentionHeight);
+					const auto bg = selected ? st::mentionBgOver : currentBg();
+					if (!Telewhite::PaintGlassRow(
+							p, bounds, bg, currentBg(), selected, false)) {
+						p.fillRect(bounds, bg);
+					}
+					p.save();
+					if (const auto path = Telewhite::GlassRowClip(bounds); !path.isEmpty()) {
+						p.setClipPath(path, Qt::IntersectClip);
+					}
 					result->row.paintRipple(p, 0, 0, fullWidth);
+					p.restore();
 					const auto &tag = result->tag;
 					if (selected) {
 						int skip = (st::mentionHeight - st::smallCloseIconOver.height()) / 2;
@@ -1770,7 +1782,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		}
 
 		if (!_peerSearchResults.empty()) {
-			p.fillRect(0, 0, fullWidth, st::searchedBarHeight, st::searchedBarBg);
+			Telewhite::PaintSectionSurface(
+				p,
+				QRect(0, 0, fullWidth, st::searchedBarHeight),
+				st::roundRadiusLarge,
+				currentBg(),
+				st::searchedBarBg->c);
 			p.setFont(st::searchedBarFont);
 			p.setPen(st::searchedBarFg);
 			Ui::DrawTextLeft(
@@ -1842,7 +1859,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		if (_previewResults.empty() && _searchResults.empty()) {
 			if (_loadingAnimation) {
 				const auto text = tr::lng_contacts_loading(tr::now);
-				p.fillRect(0, 0, fullWidth, st::searchedBarHeight, st::searchedBarBg);
+				Telewhite::PaintSectionSurface(
+				p,
+				QRect(0, 0, fullWidth, st::searchedBarHeight),
+				st::roundRadiusLarge,
+				currentBg(),
+				st::searchedBarBg->c);
 				p.setFont(st::searchedBarFont);
 				p.setPen(st::searchedBarFg);
 				Ui::DrawTextLeft(
@@ -1857,7 +1879,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		}
 		if (!_previewResults.empty()) {
 			const auto text = tr::lng_search_tab_public_posts(tr::now);
-			p.fillRect(0, 0, fullWidth, st::searchedBarHeight, st::searchedBarBg);
+			Telewhite::PaintSectionSurface(
+				p,
+				QRect(0, 0, fullWidth, st::searchedBarHeight),
+				st::roundRadiusLarge,
+				currentBg(),
+				st::searchedBarBg->c);
 			p.setFont(st::searchedBarFont);
 			p.setPen(st::searchedBarFg);
 			Ui::DrawTextLeft(
@@ -1945,7 +1972,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			const auto searchLowerText = (_searchHashOrCashtag == HashOrCashtag::None)
 				? _searchState.query.toLower()
 				: QString();
-			p.fillRect(0, 0, fullWidth, st::searchedBarHeight, st::searchedBarBg);
+			Telewhite::PaintSectionSurface(
+				p,
+				QRect(0, 0, fullWidth, st::searchedBarHeight),
+				st::roundRadiusLarge,
+				currentBg(),
+				st::searchedBarBg->c);
 			p.setFont(st::searchedBarFont);
 			p.setPen(st::searchedBarFg);
 			Ui::DrawTextLeft(
@@ -2173,15 +2205,27 @@ void InnerWidget::paintPeerSearchResult(
 		not_null<const PeerSearchResult*> result,
 		const Ui::PaintContext &context) {
 	QRect fullRect(0, 0, context.width, st::dialogsRowHeight);
-	p.fillRect(
-		fullRect,
-		(context.active
-			? st::dialogsBgActive
-			: context.selected
-			? st::dialogsBgOver
-			: currentBg()));
+	const auto bg = context.active
+		? st::dialogsBgActive
+		: context.selected
+		? st::dialogsBgOver
+		: currentBg();
+	if (!Telewhite::PaintGlassRow(
+			p,
+			fullRect,
+			bg,
+			currentBg(),
+			context.active || context.selected,
+			context.active)) {
+		p.fillRect(fullRect, bg);
+	}
 	if (!context.active) {
+		p.save();
+		if (const auto path = Telewhite::GlassRowClip(fullRect); !path.isEmpty()) {
+			p.setClipPath(path, Qt::IntersectClip);
+		}
 		result->row.paintRipple(p, 0, 0, context.width);
+		p.restore();
 	}
 
 	auto peer = result->peer;

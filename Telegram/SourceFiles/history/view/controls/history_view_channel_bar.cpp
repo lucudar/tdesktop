@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_channel_bar.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "api/api_chat_participants.h"
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
@@ -423,9 +425,21 @@ void ChannelBarButton::paintEvent(QPaintEvent *e) {
 
 	const auto over = isOver();
 	const auto inner = QRect(0, height() - _st.height, width(), _st.height);
-	p.fillRect(inner, over ? _st.overBgColor : _st.bgColor);
-
-	paintRipple(p, 0, 0);
+	if (Telewhite::GlassUiEnabled()) {
+		const auto surface = Telewhite::GlassSurface(
+			inner, st::roundRadiusLarge, Telewhite::SurfaceKind::Bar);
+		if (property("telewhiteGlassCapsule").toRect().isEmpty()) {
+			surface.paint(p, (over ? _st.overBgColor : _st.bgColor)->c, over);
+		} else if (over) {
+			auto hover = _st.overColor->c;
+			hover.setAlphaF(0.10f);
+			p.fillPath(surface.path(), hover);
+		}
+		surface.clipped(p, [&] { paintRipple(p, 0, 0); });
+	} else {
+		p.fillRect(inner, over ? _st.overBgColor : _st.bgColor);
+		paintRipple(p, 0, 0);
+	}
 
 	const auto &font = over ? _st.overFont : _st.font;
 	p.setFont(font);

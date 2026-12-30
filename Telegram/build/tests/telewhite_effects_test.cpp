@@ -5,7 +5,11 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "telewhite/telewhite_preview.h"
+#include "telewhite/telewhite_frame.h"
 #include "telewhite/telewhite_sheet.h"
+#include "telewhite/telewhite_surface.h"
+
+#include <QtWidgets/QApplication>
 #include "telewhite/telewhite_snow_layer.h"
 
 #include <cstdio>
@@ -271,6 +275,95 @@ void CheckSheet() {
 		Qt::black, true, 1., 0.72, 1., 9).isNull(), "no backdrop");
 }
 
+void CheckSurfaces() {
+	using namespace Telewhite;
+	const auto bounds = QRect(0, 0, 232, 56);
+	const auto dark = QColor(42, 44, 58);
+	const auto light = QColor(245, 248, 251);
+	for (const auto scale : { 1., 1.25, 1.5, 1.75, 2. }) {
+		for (const auto color : { dark, light }) {
+			for (const auto role : {
+					SurfaceKind::Bar,
+					SurfaceKind::Panel,
+					SurfaceKind::Row,
+					SurfaceKind::Section,
+					SurfaceKind::Hint }) {
+				const auto surface = GlassSurface(bounds, 6. * scale, role);
+				Check(!surface.empty(), "surface path");
+				auto dst = QImage(bounds.size() * scale,
+					QImage::Format_ARGB32_Premultiplied);
+				dst.setDevicePixelRatio(scale);
+				dst.fill(Qt::transparent);
+				{
+					auto p = QPainter(&dst);
+					p.setOpacity(0.75);
+					p.setClipRect(bounds.adjusted(0, 0, -20, 0));
+					const auto before = p.clipRegion();
+					surface.paint(p, color);
+					surface.clipped(p, [&] { p.fillRect(bounds, Qt::red); });
+					Check(p.opacity() == 0.75, "surface opacity");
+					Check(p.clipRegion() == before, "surface clip restored");
+				}
+				Check(!qAlpha(dst.pixel(0, 0)), "no square hover");
+				Check(qAlpha(dst.pixel(dst.rect().center())) > 0, "body");
+				Check(!qAlpha(dst.pixel(dst.width() - 3, dst.height() / 2)),
+					"partial repaint");
+			}
+		}
+	}
+	Check(GlassSurface(QRect(0, 0, 1, 1), 6., SurfaceKind::Bar).empty(),
+		"tiny bar");
+	const auto normal = GlassSurface(bounds, 6., SurfaceKind::Bar).path();
+	GlassTuningRef().uiRadius = 4;
+	Check(normal != GlassSurface(bounds, 6., SurfaceKind::Bar).path(),
+		"explicit rounding");
+	GlassTuningRef() = GlassTuning();
+	SetGlassUiEnabled(false);
+	auto flat = QImage(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+	flat.fill(Qt::transparent);
+	{
+		auto p = QPainter(&flat);
+		PaintSectionSurface(p, bounds, 6., Qt::white, dark);
+	}
+	Check(flat.pixelColor(0, 0) == dark, "no glass with setting off");
+}
+
+void CheckPageFrost() {
+	using namespace Telewhite;
+	auto stack = QWidget();
+	auto layer = QWidget(&stack);
+	auto page = QWidget(&layer);
+	stack.resize(340, 320);
+	layer.setGeometry(20, 25, 280, 260);
+	page.setGeometry(12, 72, 220, 100);
+	SetGlassUiEnabled(true);
+	stack.setProperty(kSheetFrostProperty, Pattern({ 42, 40 }));
+	SheetFrame::Install(&layer, [] {
+		return SheetFrameStyle{ QColor(0, 0, 0, 80), QColor(37, 42, 61), 1. };
+	}, true);
+	const auto render = [&](QRect clip, bool expected) {
+		auto dst = QImage(page.size(), QImage::Format_ARGB32_Premultiplied);
+		dst.fill(Qt::transparent);
+		auto p = QPainter(&dst);
+		Check(SheetFrame::PaintUnder(&page, p, clip) == expected, "page frost");
+		Check(p.transform().isIdentity(), "page transform restored");
+		p.end();
+		return dst;
+	};
+	const auto full = render(page.rect(), true);
+	const auto clip = QRect(20, 20, 100, 40);
+	const auto part = render(clip, true);
+	Check(!qAlpha(part.pixel(0, 0)), "outside page clip");
+	Check(full.copy(clip) == part.copy(clip), "stable page coordinates");
+	page.move(16, 75);
+	Check(full != render(page.rect(), true), "page translation");
+	stack.setProperty(kSheetFrostProperty, QImage());
+	render(page.rect(), false);
+	stack.setProperty(kSheetFrostProperty, Pattern({ 42, 40 }));
+	SetGlassUiEnabled(false);
+	render(page.rect(), false);
+}
+
 #ifdef Q_OS_WIN
 void CheckWorker() {
 	const auto owner = CreateWindowExW(
@@ -300,7 +393,10 @@ void CheckWorker() {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+	const auto app = QApplication(argc, argv);
+	CheckSurfaces();
+	CheckPageFrost();
 	CheckAmbient();
 	CheckReduction();
 	CheckFrost();

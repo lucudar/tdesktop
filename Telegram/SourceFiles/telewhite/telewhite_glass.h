@@ -6,6 +6,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "telewhite_surface.h"
 #include "ui/painter.h"
 #include "ui/style/style_core_scale.h"
 
@@ -22,29 +23,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 class QWidget;
 
 namespace Telewhite {
-
-// Tints of the glass: over the frosted wallpaper and over the messages.
-inline constexpr auto kGlassBarTint = 0.72;
-inline constexpr auto kGlassCircleTint = 0.9;
-
-// The "Glass interface" mod for the widgets that can't see the mods.
-[[nodiscard]] inline bool &GlassUiFlag() {
-	static auto result = false;
-	return result;
-}
-
-[[nodiscard]] inline bool GlassUiEnabled() {
-	return GlassUiFlag();
-}
-
-inline void SetGlassUiEnabled(bool enabled) {
-	GlassUiFlag() = enabled;
-	// The menus of lib_ui can't see us, they read the application property,
-	// see the "glass-menus" feature in Telegram/build/telewhite_patch.py.
-	if (const auto app = QCoreApplication::instance()) {
-		app->setProperty("telewhiteGlassMenus", enabled);
-	}
-}
 
 struct GlassBackdropCache {
 	QImage image;

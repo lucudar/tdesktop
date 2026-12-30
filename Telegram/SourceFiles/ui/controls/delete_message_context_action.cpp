@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/delete_message_context_action.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "base/call_delayed.h"
 #include "base/timer.h"
 #include "base/unixtime.h"
@@ -94,13 +96,11 @@ ActionWithTimer::ActionWithTimer(
 
 void ActionWithTimer::paint(QPainter &p) {
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
-	p.fillRect(0, 0, width(), _height, selected ? _st.itemBgOver : _st.itemBg);
-	if (isEnabled()) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		if (isEnabled()) {
+			paintRipple(p, 0, 0);
+		}
+	});
 
 	const auto normalHeight = _st.itemPadding.top()
 		+ _st.itemStyle.font->height

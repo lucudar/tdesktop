@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_bottom_controls.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
 #include "boxes/star_gift_box.h"
@@ -415,7 +417,14 @@ void BottomControls::setupAboutHiddenAuthor() {
 		auto p = QPainter(_aboutHiddenAuthor.get());
 		auto rect = _aboutHiddenAuthor->rect();
 
-		p.fillRect(rect, st::historyReplyBg);
+		if (Telewhite::GlassUiEnabled()) {
+			Telewhite::GlassSurface(
+				rect,
+				st::roundRadiusLarge,
+				Telewhite::SurfaceKind::Bar).paint(p, st::historyReplyBg->c);
+		} else {
+			p.fillRect(rect, st::historyReplyBg);
+		}
 
 		p.setFont(st::normalFont);
 		p.setPen(st::windowSubTextFg);

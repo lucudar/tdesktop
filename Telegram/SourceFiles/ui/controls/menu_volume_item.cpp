@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/menu_volume_item.h"
 
+#include "telewhite/telewhite_menu.h"
+
 #include "ui/effects/animation_value.h"
 #include "ui/effects/cross_line.h"
 #include "ui/paint/arcs.h"
@@ -79,7 +81,11 @@ MenuVolumeItem::MenuVolumeItem(
 	) | rpl::on_next([=](const QRect &clip) {
 		auto p = QPainter(this);
 		const auto muteProgress = _crossLineAnimation.value(_muted ? 1. : 0.);
-		p.fillRect(clip, isSelected() ? _st.itemBgOver : _st.itemBg);
+		if (Telewhite::GlassMenuItem(this)) {
+			Telewhite::PaintMenuItem(p, this, height(), _st, isSelected(), [] {});
+		} else {
+			p.fillRect(clip, isSelected() ? _st.itemBgOver : _st.itemBg);
+		}
 		const auto mutePen = anim::color(
 			unmuteColor(),
 			muteColor(),

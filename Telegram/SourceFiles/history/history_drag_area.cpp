@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_drag_area.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "base/event_filter.h"
 #include "core/application.h"
 #include "core/local_url_handlers.h"
@@ -642,8 +644,15 @@ void DragArea::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	Ui::Shadow::paint(p, inner, width(), st::boxRoundShadow);
-	Ui::FillRoundRect(p, inner, st::boxBg, Ui::BoxCorners);
+	if (Telewhite::GlassUiEnabled()) {
+		Telewhite::GlassSurface(
+			inner,
+			st::roundRadiusLarge,
+			Telewhite::SurfaceKind::Panel).paint(p, st::boxBg->c, _in);
+	} else {
+		Ui::Shadow::paint(p, inner, width(), st::boxRoundShadow);
+		Ui::FillRoundRect(p, inner, st::boxBg, Ui::BoxCorners);
+	}
 
 	const auto color = anim::color(
 		st::dragColor,

@@ -741,7 +741,24 @@ class Source:
             f.write(data)
 
 
-def apply_piece(source, piece):
+def final_fragment(piece):
+    # A configured checkout contains the results of later edits to this
+    # insertion. Reproduce them in isolation, using the same match rules.
+    fragment = Source.__new__(Source)
+    fragment.crlf = False
+    fragment.text = piece['replace']
+    seen = False
+    for feature in FEATURES:
+        for later in feature['pieces']:
+            if later is piece:
+                seen = True
+            elif (seen and later['file'] == piece['file']
+                    and later['find'].split()[0] in fragment.text):
+                apply_piece(fragment, later, composed=False)
+    return fragment.text
+
+
+def apply_piece(source, piece, composed=True):
     count = piece.get('count', 1)
     replace = piece['replace']
     if source.crlf:
@@ -749,6 +766,10 @@ def apply_piece(source, piece):
     # Checked first: some replacements contain their own fragment.
     if len(anchor(piece['replace']).findall(source.text)) >= count:
         return 'applied before'
+    if composed:
+        final = final_fragment(piece)
+        if final != piece['replace'] and len(anchor(final).findall(source.text)) >= count:
+            return 'applied before'
     found = list(anchor(piece['find']).finditer(source.text))
     if len(found) != count:
         return f'found {len(found)} of {count}: {piece["find"].split()[0]}...'

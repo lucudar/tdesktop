@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/chat_search_in.h"
 
+#include "telewhite/telewhite_menu.h"
+
+#include "telewhite/telewhite_surface.h"
+
 #include "lang/lang_keys.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/text/text_utilities.h"
@@ -128,14 +132,11 @@ void Action::resolveMinWidth() {
 void Action::paint(QPainter &p) {
 	const auto enabled = isEnabled();
 	const auto selected = isSelected();
-	if (selected && _st.itemBgOver->c.alpha() < 255) {
-		p.fillRect(0, 0, width(), _height, _st.itemBg);
-	}
-	const auto &bg = selected ? _st.itemBgOver : _st.itemBg;
-	p.fillRect(0, 0, width(), _height, bg);
-	if (enabled) {
-		paintRipple(p, 0, 0);
-	}
+	Telewhite::PaintMenuItem(p, this, _height, _st, selected, [&] {
+		if (enabled) {
+			paintRipple(p, 0, 0);
+		}
+	});
 
 	auto x = st::dialogsSearchInPhotoPadding;
 	const auto photos = st::dialogsSearchInPhotoSize;
@@ -344,7 +345,8 @@ void ChatSearchIn::showMenu() {
 void ChatSearchIn::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	const auto top = QRect(0, 0, width(), st::searchedBarHeight);
-	p.fillRect(top, st::searchedBarBg);
+	Telewhite::PaintSectionSurface(
+		p, top, st::roundRadiusLarge, st::dialogsBg, st::searchedBarBg->c);
 	p.fillRect(rect().translated(0, st::searchedBarHeight), st::dialogsBg);
 
 	p.setFont(st::searchedBarFont);

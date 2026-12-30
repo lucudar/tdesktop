@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/download_bar.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "lang/lang_keys.h"
 #include "ui/image/image_prepare.h"
 #include "ui/text/format_values.h"
@@ -184,7 +186,14 @@ void DownloadBar::paint(QPainter &p, QRect clip) {
 	const auto over = button->isOver() || button->isDown();
 	const auto &icon = over ? st::downloadArrowOver : st::downloadArrow;
 	p.fillRect(clip, st::windowBg);
-	button->paintRipple(p, 0, 0);
+	if (Telewhite::GlassUiEnabled()) {
+		const auto surface = Telewhite::GlassSurface(
+			button->rect(), st::roundRadiusLarge, Telewhite::SurfaceKind::Bar);
+		surface.paint(p, st::windowBg->c, over);
+		surface.clipped(p, [&] { button->paintRipple(p, 0, 0); });
+	} else {
+		button->paintRipple(p, 0, 0);
+	}
 
 	const auto finished = _finishedAnimation.value(_finished ? 1. : 0.);
 	const auto size = st::downloadLoadingSize;

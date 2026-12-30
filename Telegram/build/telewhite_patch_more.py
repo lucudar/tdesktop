@@ -232,6 +232,7 @@ namespace {
                 'find': '''#include "chat_helpers/gifs_list_widget.h"''',
                 'replace': '''#include "chat_helpers/gifs_list_widget.h"
 #include "chat_helpers/tabbed_panel.h"
+#include "telewhite/telewhite_surface.h"
 #include "telewhite/telewhite_mods.h"''',
             },
             {
@@ -294,8 +295,14 @@ namespace {
 	auto p = QPainter(this);
 	if (property("telewhiteGlass").toBool()
 		&& !dynamic_cast<TabbedPanel*>(parentWidget())) {
-		// Out of the glass panel, in the third column: the usual color.
+		// The docked selector has no floating panel to paint its body.
 		p.fillRect(e->rect(), st::defaultEmojiPan.bg);
+		if (Telewhite::GlassUiEnabled()) {
+			Telewhite::GlassSurface(
+				rect(),
+				st::roundRadiusLarge,
+				Telewhite::SurfaceKind::Bar).paint(p, st::defaultEmojiPan.bg->c);
+		}
 	}
 ''',
             },
