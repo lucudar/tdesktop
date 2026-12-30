@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // folder of its own, for a release without the installer and for a build
 // that the installer has failed to put.
 
+#include "core/launcher.h"
 #include "telewhite/telewhite_update_swap.h"
 
 #include <QtCore/QByteArray>
@@ -73,7 +74,7 @@ inline void UpdateSetupWrite(const char *name, const QString &text) {
 			QDir::cleanPath(cExeDir()),
 			Qt::CaseInsensitive) != 0) {
 		return false;
-	} else if (cDataFile() != u"data"_q) {
+	} else if (Core::Launcher::Instance().dataFile() != u"data"_q) {
 		return false;
 	}
 	const auto tried = UpdateSetupRead(kUpdateSetupTried);

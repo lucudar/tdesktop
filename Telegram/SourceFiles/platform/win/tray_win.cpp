@@ -228,7 +228,7 @@ void Tray::updateIcon() {
 		? nullptr
 		: &controller->sessionController()->session();
 
-	const auto image = ImageIconWithCounter(
+	auto image = ImageIconWithCounter(
 		CounterLayerArgs(
 			GetSystemMetrics(SM_CXSMICON),
 			Core::App().unreadBadge(),
@@ -238,7 +238,7 @@ void Tray::updateIcon() {
 		Core::App().settings().trayIconMonochrome());
 	if (_lastIcon != image) {
 		_lastIcon = image;
-		_icon->updateIcon(QIcon(Ui::PixmapFromImage(image)));
+		_icon->updateIcon(QIcon(Ui::PixmapFromImage(std::move(image))));
 	}
 	const auto text = Core::TrayIconToolTip();
 	if (_lastToolTip != text) {

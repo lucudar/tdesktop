@@ -3864,9 +3864,9 @@ void ListWidget::paintUserpics(
 				Telewhite::PaintAuthorOnline(
 					p,
 					from,
-					st::historyPhotoLeft,
-					userpicTop,
-					st::msgPhotoSize);
+					geometry.x(),
+					geometry.y(),
+					geometry.width());
 			} else if (const auto info = item->displayHiddenSenderInfo()) {
 				if (info->customUserpic.empty()) {
 					info->emptyUserpic.paintCircle(

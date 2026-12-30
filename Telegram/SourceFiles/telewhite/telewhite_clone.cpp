@@ -523,7 +523,8 @@ void RemoveFolder(const QString &folder) {
 			MTP_int(media.height),
 			MTPint(), // preload_prefix_size
 			MTP_double(0.), // video_start_ts
-			MTPstring())); // video_codec
+			MTPstring(), // video_codec
+			MTPVideoMessageDisplayMetadata())); // display_metadata
 		if (media.kind == u"animation"_q) {
 			attributes.push_back(MTP_documentAttributeAnimated());
 		}
