@@ -338,8 +338,9 @@ void CheckPageFrost() {
 	page.setGeometry(12, 72, 220, 100);
 	SetGlassUiEnabled(true);
 	stack.setProperty(kSheetFrostProperty, Pattern({ 42, 40 }));
-	SheetFrame::Install(&layer, [] {
-		return SheetFrameStyle{ QColor(0, 0, 0, 80), QColor(37, 42, 61), 1. };
+	auto theme = QColor(37, 42, 61);
+	SheetFrame::Install(&layer, [&] {
+		return SheetFrameStyle{ QColor(0, 0, 0, 80), theme, 1. };
 	}, true);
 	const auto render = [&](QRect clip, bool expected) {
 		auto dst = QImage(page.size(), QImage::Format_ARGB32_Premultiplied);
@@ -357,6 +358,21 @@ void CheckPageFrost() {
 	Check(full.copy(clip) == part.copy(clip), "stable page coordinates");
 	page.move(16, 75);
 	Check(full != render(page.rect(), true), "page translation");
+	theme = QColor(245, 248, 252);
+	const auto light = render(page.rect(), true);
+	Check(full != light, "palette change");
+	page.move(36, 105);
+	const auto shifted = render(page.rect(), true);
+	Check(light != shifted, "backdrop visible in light theme");
+	GlassTuningRef().tint = 0.45;
+	++GlassTuningRef().revision;
+	Check(shifted != render(page.rect(), true), "refresh on tint change");
+	page.move(0, 0);
+	const auto rounded = render(page.rect(), true);
+	GlassTuningRef().uiRadius = 6;
+	++GlassTuningRef().revision;
+	Check(rounded != render(page.rect(), true), "refresh on radius change");
+	GlassTuningRef() = GlassTuning();
 	stack.setProperty(kSheetFrostProperty, QImage());
 	render(page.rect(), false);
 	stack.setProperty(kSheetFrostProperty, Pattern({ 42, 40 }));

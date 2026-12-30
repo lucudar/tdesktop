@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "telewhite_sheet.h"
+#include "telewhite_surface.h"
 
 #include <QtCore/QEvent>
 #include <QtCore/QMetaObject>
@@ -36,7 +37,7 @@ inline constexpr auto kFrameRadius = 24.;
 // How much of the color of a box is in its glass: the content of a box
 // may fill parts of it with the same color, they must not stand out.
 inline constexpr auto kFrameBodyDark = 214;
-inline constexpr auto kFrameBodyLight = 255;
+inline constexpr auto kFrameBodyLight = 228;
 // The shadow of a layer that would be seen in a cut corner.
 inline constexpr auto kFrameCornerShade = 26;
 
@@ -99,11 +100,13 @@ inline void SheetFrameBackdrop(
 		const auto full = QRectF(0., 0., place.width(), place.height());
 		SheetFrameBackdrop(p, full, frost, QRectF(place), outer, style.dim);
 		const auto dark = (style.body.lightnessF() < 0.5);
+		const auto alpha = (dark ? kFrameBodyDark : kFrameBodyLight)
+			+ int((GlassTuningRef().tint - kGlassBarTint) * 90.);
 		p.fillRect(full, QColor(
 			style.body.red(),
 			style.body.green(),
 			style.body.blue(),
-			dark ? kFrameBodyDark : kFrameBodyLight));
+			std::clamp(alpha, 178, 248)));
 
 		// Only the pixels under a painted shape are changed, so the
 		// corners are cut by the area around the outline.
@@ -274,6 +277,7 @@ protected:
 		}
 		auto look = LiquidLook();
 		look.dark = (_now.body.lightnessF() < 0.5);
+		look.shine = GlassTuningRef().shine;
 		LiquidRim(p, _shape, _radius, look, _now.line);
 	}
 
@@ -320,6 +324,7 @@ private:
 		const auto key = frost.cacheKey();
 		if (_active
 			&& (_frostKey == key)
+			&& (_revision == GlassTuningRef().revision)
 			&& (_place == place)
 			&& (_outer == outer)
 			&& (_ratio == ratio)
@@ -331,6 +336,7 @@ private:
 		_active = true;
 		_frost = std::move(frost);
 		_frostKey = key;
+		_revision = GlassTuningRef().revision;
 		_place = place;
 		_outer = outer;
 		_ratio = ratio;
@@ -340,7 +346,8 @@ private:
 		// A side of the layer that touches the window has no corners.
 		_top = (place.y() > 0);
 		_bottom = (place.y() + place.height() < outer.height());
-		_radius = kFrameRadius * style.line;
+		const auto chosen = GlassTuningRef().uiRadius;
+		_radius = ((chosen > 0) ? chosen : kFrameRadius) * style.line;
 		const auto extra = 3. * _radius;
 		_shape = QRectF(
 			0.,
@@ -403,6 +410,7 @@ private:
 	bool _active = false;
 	QImage _frost;
 	qint64 _frostKey = 0;
+	quint64 _revision = 0;
 	QRect _place;
 	QSize _outer;
 	double _ratio = 1.;
