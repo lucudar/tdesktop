@@ -48,11 +48,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_shared_media.h"
 #include "ui/chat/chat_style.h"
 #include "ui/empty_userpic.h"
+#include "ui/text/text.h"
+#include "ui/text/text_options.h"
 #include "ui/ui_utility.h"
 #include "ui/unread_badge.h"
 #include "window/main_window.h" // Window::LogoNoMargin.
 #include "window/notifications_manager.h"
 #include "window/window_session_controller.h"
+
+#include "styles/style_chat.h"
 
 #include <QtGui/QPainter>
 
@@ -331,6 +335,7 @@ void PeerData::updateNameDelayed(
 		}
 	}
 	_name = newName;
+	_messageNameText.reset();
 	invalidateEmptyUserpic();
 
 	auto flags = UpdateFlag::None | UpdateFlag::None;
@@ -1419,6 +1424,25 @@ const QString &PeerData::topBarNameText() const {
 		}
 	}
 	return _name;
+}
+
+std::shared_ptr<const Ui::Text::String> PeerData::messageNameText() const {
+	// All visible messages from a peer use the same style and parse
+	// options. Let the last view release the shaped text on destruction.
+	if (const auto to = migrateTo()) {
+		return to->messageNameText();
+	} else if (const auto broadcast = monoforumBroadcast()) {
+		return broadcast->messageNameText();
+	}
+	if (const auto cached = _messageNameText.lock()) {
+		return cached;
+	}
+	const auto result = std::make_shared<Ui::Text::String>(
+		st::msgNameStyle,
+		name(),
+		Ui::NameTextOptions());
+	_messageNameText = result;
+	return result;
 }
 
 int PeerData::nameVersion() const {

@@ -1281,7 +1281,7 @@ int Message::fromNameMaxWidth() const {
 	const auto from = displayFrom();
 	validateFromNameText(from);
 	const auto &name = from
-		? _fromName
+		? *_fromName
 		: item->displayHiddenSenderInfo()->nameText();
 	auto namew = st::msgPadding.left()
 		+ FromNameVerificationSkip(FromNameVerificationId(from))
@@ -2730,7 +2730,7 @@ void Message::paintFromName(
 	const auto nameText = [&] {
 		if (from) {
 			validateFromNameText(from);
-			return static_cast<const Ui::Text::String*>(&_fromName);
+			return _fromName.get();
 		}
 		return &info->nameText();
 	}();
@@ -4540,7 +4540,7 @@ bool Message::getStateFromName(
 		const auto nameText = [&]() -> const Ui::Text::String * {
 			if (from) {
 				validateFromNameText(from);
-				return &_fromName;
+				return _fromName.get();
 			} else if (const auto info = item->displayHiddenSenderInfo()) {
 				return &info->nameText();
 			} else {
@@ -5731,12 +5731,9 @@ void Message::validateFromNameText(PeerData *from) const {
 		return;
 	}
 	const auto version = from->nameVersion();
-	if (_fromNameVersion < version) {
+	if (!_fromName || _fromNameVersion != version) {
 		_fromNameVersion = version;
-		_fromName.setText(
-			st::msgNameStyle,
-			from->name(),
-			Ui::NameTextOptions());
+		_fromName = from->messageNameText();
 	}
 	if (from->isPremium()
 		|| (from->isChannel()
@@ -6714,7 +6711,7 @@ void Message::fromNameUpdated(int width) const {
 	if (guestChat) {
 		const auto nameText = [&]() -> const Ui::Text::String * {
 			if (from) {
-				return &_fromName;
+				return _fromName.get();
 			} else if (const auto info = item->originalHiddenSenderInfo()) {
 				return &info->nameText();
 			} else {

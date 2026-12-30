@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <QtCore/QStringList>
+
 enum class StickerType : uchar;
 
 namespace base {
@@ -134,6 +136,10 @@ bool PaintStickerThumbnailPath(
 [[nodiscard]] not_null<DocumentData*> GenerateLocalSticker(
 	not_null<Main::Session*> session,
 	const QString &path);
+
+void PreloadLocalTgsStickers(
+	not_null<Main::Session*> session,
+	const QStringList &names);
 
 [[nodiscard]] not_null<DocumentData*> GenerateLocalTgsSticker(
 	not_null<Main::Session*> session,

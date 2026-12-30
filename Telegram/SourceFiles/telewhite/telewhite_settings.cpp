@@ -2081,7 +2081,10 @@ void AddGroupRow(SectionBuilder &builder, Group group) {
 
 	auto buttons = std::vector<not_null<Ui::Radioenum<Theme>*>>();
 	for (const auto theme : themes) {
-		auto check = std::make_unique<Check>(ThemeColors(theme), false);
+		auto check = std::make_unique<Check>(false);
+		check->setColors(ThemeColors(
+			theme,
+			check->getSize() * style::DevicePixelRatio()));
 		const auto weak = check.get();
 		const auto button = Ui::CreateChild<Ui::Radioenum<Theme>>(
 			raw,

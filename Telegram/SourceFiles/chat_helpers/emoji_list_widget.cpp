@@ -3538,8 +3538,15 @@ void EmojiListWidget::showMegagroupSet(ChannelData *megagroup) {
 
 	if (_megagroupSet != megagroup) {
 		_megagroupSet = megagroup;
-		refreshCustom();
-		resizeToWidth(width());
+		const auto hadSection = ranges::contains(
+			_custom,
+			Data::Stickers::MegagroupSetId,
+			&CustomSet::id);
+		if (hadSection
+			|| (_features.megagroupSet && megagroup && megagroup->mgInfo->emojiSet)) {
+			refreshCustom();
+			resizeToWidth(width());
+		}
 	}
 }
 

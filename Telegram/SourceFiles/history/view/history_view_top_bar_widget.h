@@ -194,6 +194,7 @@ private:
 	int countSelectedButtonsTop(float64 selectedShown);
 	void connectingAnimationCallback();
 
+	void updateAnimatedText();
 	void paintTopBar(QPainter &p);
 	[[nodiscard]] bool paintGlassBackground(QPainter &p, QRect bar);
 	[[nodiscard]] PeerData *titleNamePeer() const;

@@ -6,6 +6,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "telewhite/telewhite_preview.h"
 #include "telewhite/telewhite_frame.h"
+#include "telewhite/telewhite_notify_frame.h"
 #include "telewhite/telewhite_sheet.h"
 #include "telewhite/telewhite_surface.h"
 
@@ -421,6 +422,37 @@ void CheckSheetSlides() {
 	}
 }
 
+void CheckNotifyBackdrop() {
+	using namespace Telewhite;
+	auto toast = QWidget();
+	toast.resize(320, 96);
+	auto body = QColor(28, 27, 38);
+	Check(NotifyGrab(&toast).isNull(), "no desktop capture for a hidden toast");
+	NotifyFrame::Install(&toast, [&] {
+		return NotifyFrameStyle{ body, 1., 1. };
+	});
+	const auto paint = [&] {
+		auto image = QImage(toast.size(), QImage::Format_ARGB32_Premultiplied);
+		image.fill(Qt::transparent);
+		auto p = QPainter(&image);
+		Check(NotifyFrame::PaintBody(&toast, p, toast.rect()), "toast material");
+		p.end();
+		return image;
+	};
+	const auto first = paint();
+	Check(first == paint(), "stable toast image");
+	Check(first.pixelColor(4, 4) != first.pixelColor(310, 80), "toast reflection");
+	Check(qAlpha(first.pixel(100, 50)) == 255, "opaque text backing");
+	body = QColor(242, 242, 248);
+	Check(first != paint(), "toast palette refresh");
+	toast.resize(320, 150);
+	Check(qAlpha(paint().pixel(310, 146)) == 255, "expanded toast");
+	auto provided = Pattern({ 120, 45 });
+	toast.setProperty(kNotifyBackdropProperty, provided);
+	Check(NotifyGrab(&toast) == provided.convertToFormat(
+		QImage::Format_ARGB32_Premultiplied), "provided backdrop");
+}
+
 void CheckPageFrost() {
 	using namespace Telewhite;
 	auto stack = QWidget();
@@ -534,6 +566,7 @@ int main(int argc, char **argv) {
 	CheckSettingsRows();
 	CheckSheetSlides();
 	CheckPageFrost();
+	CheckNotifyBackdrop();
 	CheckAmbient();
 	CheckReduction();
 	CheckFrost();

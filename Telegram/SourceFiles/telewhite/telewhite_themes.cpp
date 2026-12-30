@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "telewhite/telewhite_amoled_theme.h"
 #include "telewhite/telewhite_light_theme.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/image/image_prepare.h"
 #include "ui/style/style_palette_colorizer.h"
 #include "window/themes/window_theme.h"
 #include "window/themes/window_themes_cloud_list.h"
@@ -23,6 +24,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+
+#include <map>
 
 namespace Telewhite {
 namespace {
@@ -355,13 +358,29 @@ QString ThemeNameNow(Theme theme) {
 	return (*ThemePhrase(theme))(tr::now);
 }
 
-CloudListColors ThemeColors(Theme theme) {
+CloudListColors ThemeColors(Theme theme, QSize previewSize) {
 	auto result = BaseColors(theme);
-	if (const auto paper = ThemePaper(theme)) {
-		auto image = Data::GenerateDitheredGradient(*paper);
-		if (!image.isNull()) {
-			result.background = std::move(image);
+	const auto paper = ThemePaper(theme);
+	if (!paper || previewSize.isEmpty() || paper->backgroundColors().empty()) {
+		return result;
+	}
+	// The bundled wallpapers are immutable. Render the gradient once
+	// at the swatch's physical size instead of dithering a 512px square
+	// and then downscaling it for every visit to the settings page.
+	static auto backgrounds = std::map<Theme, QImage>();
+	auto &image = backgrounds[theme];
+	if (image.size() != previewSize) {
+		const auto &colors = paper->backgroundColors();
+		image = Images::GenerateGradient(
+			previewSize,
+			colors,
+			paper->gradientRotation());
+		if (colors.size() > 1 && !image.isNull()) {
+			image = Images::DitherImage(image);
 		}
+	}
+	if (!image.isNull()) {
+		result.background = image;
 	}
 	return result;
 }

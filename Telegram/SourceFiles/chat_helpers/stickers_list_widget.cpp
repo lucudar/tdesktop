@@ -4438,7 +4438,19 @@ void StickersListWidget::showMegagroupSet(ChannelData *megagroup) {
 		}
 		_megagroupSetButtonRipple.reset();
 
-		refreshStickers();
+		// Moving between ordinary groups does not change any packs.
+		// Keep the peer above so future StickersSet updates still arrive.
+		const auto hadSection = ranges::contains(
+			_mySets,
+			Data::Stickers::MegagroupSetId,
+			&Set::id);
+		const auto needsSection = _features.megagroupSet
+			&& !_isMasks
+			&& megagroup
+			&& (megagroup->mgInfo->stickerSet || megagroup->canEditStickers());
+		if (hadSection || needsSection) {
+			refreshStickers();
+		}
 	}
 }
 

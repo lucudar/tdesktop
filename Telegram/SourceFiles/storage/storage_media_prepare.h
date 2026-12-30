@@ -83,6 +83,24 @@ void ReadPhotoEditorMediaAsync(
 [[nodiscard]] bool ValidateEditMediaDragData(
 	not_null<const QMimeData*> data,
 	Ui::AlbumType albumType);
+// These collect the inputs and report validation errors synchronously.
+// Call PrepareMediaDetailsAsync before inspecting file types or previews.
+[[nodiscard]] Ui::PreparedList CollectMediaFiles(
+	const QList<QUrl> &files,
+	bool premium,
+	Fn<void(const Ui::PreparedList &)> errorCallback = nullptr);
+[[nodiscard]] Ui::PreparedList CollectMediaFiles(
+	const QStringList &files,
+	bool premium,
+	Fn<void(const Ui::PreparedList &)> errorCallback = nullptr);
+[[nodiscard]] Ui::PreparedList CollectMediaImage(
+	QImage &&image,
+	QByteArray &&content);
+void PrepareMediaDetailsAsync(
+	Ui::PreparedList &&list,
+	int previewWidth,
+	Fn<void(Ui::PreparedList&&)> done);
+
 [[nodiscard]] Ui::PreparedList PrepareMediaList(
 	const QList<QUrl> &files,
 	int previewWidth,

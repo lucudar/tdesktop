@@ -9,7 +9,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "telewhite_live.h"
 #include "telewhite_sheet.h"
 
-#include <QtCore/QElapsedTimer>
 #include <QtCore/QEvent>
 #include <QtCore/QMetaObject>
 #include <QtCore/QObject>
@@ -17,8 +16,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QGuiApplication>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPaintEvent>
-#include <QtGui/QPixmap>
-#include <QtGui/QScreen>
 #include <QtWidgets/QApplication>
 
 #include <functional>
@@ -28,16 +25,12 @@ namespace Telewhite {
 // Batch 73: a notification on the desktop is a plate of the glass.
 //
 // Wkn, 12.12.2026: "the notifications in Liquid Glass too, not square".
-// The window of a notification is translucent now. It keeps painting
-// itself as it did, but its body is the glass: what was on the screen at
-// its place right before it is shown, frosted, under the color of the
-// theme. A transparent child over the content cuts the continuous
+// A transparent child over the notification cuts the continuous
 // corners and paints the rim, as SheetFrame does for a layer.
 //
-// The picture of the screen is taken once, lives in the memory of the
-// plate and goes away with it. So the glass is not live: what moves
-// under a shown notification is not seen through it. Without the
-// picture the body is solid.
+// Sample the Telewhite backing store once. Outside the active window
+// use the palette and a soft reflection. A desktop grab waits for the
+// compositor on the UI thread, even when the notification is small.
 
 inline constexpr auto kNotifyRadius = 20.;
 // How much of the color of the theme is in the glass: the title and the
@@ -59,59 +52,6 @@ struct NotifyFrameStyle {
 	return (body.lightnessF() < 0.5)
 		? QColor(255, 255, 255, 18)
 		: QColor(0, 0, 0, 12);
-}
-
-// Batch 77: the picture of the screen took 20-40 ms of the main thread
-// for every notification (267 events, 5.5 s in two days of b89, the
-// BitBlt of the screen waits for the compositor). Now it is taken from
-// the picture of the active main window when the notification lies
-// over it, that costs nothing. Otherwise one picture of the screen is
-// taken for the column of the notifications and kept for a while: the
-// next notifications in that column are cut out of it.
-inline constexpr auto kNotifyGrabKeep = qint64(20000);
-inline constexpr auto kNotifyGrabColumn = 4;
-
-struct NotifyGrabCache {
-	QRect area;
-	QImage image;
-	qint64 taken = 0;
-};
-
-[[nodiscard]] inline NotifyGrabCache &NotifyGrabbed() {
-	static auto result = NotifyGrabCache();
-	return result;
-}
-
-[[nodiscard]] inline qint64 NotifyGrabNow() {
-	static auto timer = QElapsedTimer();
-	if (!timer.isValid()) {
-		timer.start();
-	}
-	return timer.elapsed();
-}
-
-// A part of a picture of "area", the picture may have more pixels.
-[[nodiscard]] inline QImage NotifyGrabPart(
-		const QImage &image,
-		QRect area,
-		QRect place) {
-	if (image.isNull() || area.isEmpty() || !area.contains(place)) {
-		return QImage();
-	}
-	const auto kx = double(image.width()) / area.width();
-	const auto ky = double(image.height()) / area.height();
-	const auto part = QRect(
-		int(std::lround((place.x() - area.x()) * kx)),
-		int(std::lround((place.y() - area.y()) * ky)),
-		int(std::lround(place.width() * kx)),
-		int(std::lround(place.height() * ky))
-	).intersected(image.rect());
-	if (part.isEmpty()) {
-		return QImage();
-	}
-	auto result = image.copy(part);
-	result.setDevicePixelRatio(1.);
-	return result;
 }
 
 // What the active main window of Telewhite shows at the place, if the
@@ -149,8 +89,7 @@ struct NotifyGrabCache {
 	return QImage();
 }
 
-// What is on the screen at the place of a window that is not shown yet,
-// in the pixels of the screen.
+// Use a provided image or the part of our own active window under the toast.
 [[nodiscard]] inline QImage NotifyGrab(const QWidget *window) {
 	if (!window) {
 		return QImage();
@@ -172,49 +111,8 @@ struct NotifyGrabCache {
 		PerfAdd("nlive", PerfNow() - started);
 		return result;
 	}
-	auto &cache = NotifyGrabbed();
-	const auto now = NotifyGrabNow();
-	if (!cache.image.isNull() && (now - cache.taken < kNotifyGrabKeep)) {
-		auto result = NotifyGrabPart(cache.image, cache.area, place);
-		if (!result.isNull()) {
-			PerfAdd("nkept", PerfNow() - started);
-			return result;
-		}
-	}
-	const auto screen = QGuiApplication::screenAt(place.center());
-	if (!screen) {
-		return QImage();
-	}
-	const auto bounds = screen->geometry();
-	auto area = place.adjusted(
-		0,
-		-(kNotifyGrabColumn - 1) * place.height(),
-		0,
-		0).intersected(bounds);
-	if (!area.contains(place)) {
-		area = place;
-	}
-	const auto origin = bounds.topLeft();
-	const auto pixmap = screen->grabWindow(
-		0,
-		area.x() - origin.x(),
-		area.y() - origin.y(),
-		area.width(),
-		area.height());
-	if (pixmap.isNull()) {
-		return QImage();
-	}
-	auto picture = pixmap.toImage().convertToFormat(
-		QImage::Format_ARGB32_Premultiplied);
-	picture.setDevicePixelRatio(1.);
-	cache.area = area;
-	cache.image = picture;
-	cache.taken = now;
-	PerfAdd("ngrab", PerfNow() - started);
-	return NotifyGrabPart(picture, area, place);
-#else // Q_OS_WIN
+#endif // Q_OS_WIN
 	return QImage();
-#endif // else for Q_OS_WIN
 }
 
 class NotifyFrame final : public QWidget {
@@ -417,6 +315,14 @@ private:
 			auto tint = QColor(color);
 			tint.setAlpha(int(std::lround(255. * kNotifyTint)));
 			p.fillRect(QRectF(0., 0., wide, high), tint);
+		} else {
+			auto p = QPainter(&result);
+			auto light = QLinearGradient(0., 0., extent.width(), extent.height());
+			const auto dark = look.body.lightnessF() < 0.5;
+			light.setColorAt(0., QColor(255, 255, 255, dark ? 12 : 20));
+			light.setColorAt(0.6, QColor(255, 255, 255, 0));
+			light.setColorAt(1., QColor(25, 30, 60, dark ? 7 : 10));
+			p.fillRect(QRect(QPoint(), extent), light);
 		}
 		_body = std::move(result);
 		return _body;

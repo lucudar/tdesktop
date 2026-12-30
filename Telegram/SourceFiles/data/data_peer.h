@@ -23,6 +23,10 @@ class ChannelData;
 
 enum class ChatRestriction;
 
+namespace Ui::Text {
+class String;
+} // namespace Ui::Text
+
 namespace Ui {
 class EmptyUserpic;
 struct BotVerifyDetails;
@@ -382,6 +386,7 @@ public:
 	}
 
 	[[nodiscard]] int nameVersion() const;
+	[[nodiscard]] std::shared_ptr<const Ui::Text::String> messageNameText() const;
 	[[nodiscard]] const QString &name() const;
 	[[nodiscard]] const QString &shortName() const;
 	[[nodiscard]] const QString &topBarNameText() const;
@@ -665,6 +670,7 @@ private:
 	crl::time _lastFullUpdate = 0;
 
 	QString _name;
+	mutable std::weak_ptr<const Ui::Text::String> _messageNameText;
 	uint32 _nameVersion : 16 = 1;
 	uint32 _sensitiveContent : 1 = 0;
 	uint32 _wallPaperOverriden : 1 = 0;

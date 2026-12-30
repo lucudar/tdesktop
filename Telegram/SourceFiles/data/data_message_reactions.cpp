@@ -399,6 +399,17 @@ Reactions::Reactions(not_null<Session*> owner)
 	}, _lifetime);
 
 	crl::on_main(&owner->session(), [=] {
+		// The first pointer move over a channel message needs these
+		// local stickers immediately. Prepare them once per session.
+		ChatHelpers::PreloadLocalTgsStickers(&owner->session(), {
+			u"star_reaction_appear"_q,
+			u"star_reaction_center"_q,
+			u"star_reaction_select"_q,
+			u"star_reaction_effect1"_q,
+			u"star_reaction_effect2"_q,
+			u"star_reaction_effect3"_q,
+		});
+
 		// applyFavorite accesses not yet constructed parts of session.
 		rpl::single(rpl::empty) | rpl::then(
 			_owner->session().mtp().config().updates()
@@ -622,6 +633,9 @@ DocumentData *Reactions::chooseGenericAnimation(
 }
 
 void Reactions::fillPaidReactionAnimations() const {
+	if (!_paidReactionAnimations.empty()) {
+		return;
+	}
 	const auto generate = [&](int index) {
 		const auto session = &_owner->session();
 		const auto name = u"star_reaction_effect%1"_q.arg(index + 1);

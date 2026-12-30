@@ -206,7 +206,7 @@ TopBarWidget::TopBarWidget(
 		) | rpl::filter([=](const AnimationUpdate &update) {
 			return (update.thread == _activeChat.key.thread());
 		}) | rpl::on_next([=] {
-			update();
+			updateAnimatedText();
 		}, lifetime());
 	}
 
@@ -584,6 +584,19 @@ bool TopBarWidget::paintGlassBackground(QPainter &p, QRect bar) {
 		true);
 }
 
+void TopBarWidget::updateAnimatedText() {
+	// Keep the avatar, action buttons and column handles out of the
+	// damage region for typing and animated emoji ticks.
+	const auto left = std::max(_leftTaken - st::normalFont->spacew, 0);
+	const auto right = std::max(_rightTaken - st::normalFont->spacew, 0);
+	const auto available = width() - left - right;
+	if (_narrowRatio > 0. || available <= 0) {
+		update();
+	} else {
+		rtlupdate(left, 0, available, height());
+	}
+}
+
 void TopBarWidget::paintTopBar(QPainter &p) {
 	if (!_activeChat.key || _narrowRatio == 1.) {
 		return;
@@ -726,7 +739,7 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 					info,
 					namePeer->owner().customEmojiManager().factory(
 						Data::CustomEmojiSizeTag::Isolated),
-					[=] { update(); });
+					[=] { updateAnimatedText(); });
 			}
 			const auto position = QPoint{ nameleft, nametop };
 			const auto skip = _titleBadge.drawVerified(p, position, st::dialogsVerifiedColors);
@@ -748,7 +761,7 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 			.scam = &st::attentionButtonFg,
 			.direct = &st::windowSubTextFg,
 			.premiumFg = &st::dialogsVerifiedIconBg,
-			.customEmojiRepaint = [=] { update(); },
+			.customEmojiRepaint = [=] { updateAnimatedText(); },
 			.now = now,
 			.bothVerifyAndStatus = true,
 			.paused = _controller->isGifPausedAtLeastFor(

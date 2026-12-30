@@ -6,6 +6,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <QtCore/QSize>
+
 namespace Window {
 class Controller;
 } // namespace Window
@@ -37,7 +39,9 @@ enum class Theme {
 
 [[nodiscard]] rpl::producer<QString> ThemeName(Theme theme);
 [[nodiscard]] QString ThemeNameNow(Theme theme);
-[[nodiscard]] Window::Theme::CloudListColors ThemeColors(Theme theme);
+[[nodiscard]] Window::Theme::CloudListColors ThemeColors(
+	Theme theme,
+	QSize previewSize);
 
 [[nodiscard]] Theme CurrentTheme();
 [[nodiscard]] rpl::producer<Theme> CurrentThemeValue();

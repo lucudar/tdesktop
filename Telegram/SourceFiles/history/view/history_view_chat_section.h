@@ -490,6 +490,9 @@ private:
 	void refreshUnreadCountBadge(std::optional<int> count);
 
 	void uploadFile(const QByteArray &fileContent, SendMediaType type);
+	bool prepareSendingFiles(
+		Ui::PreparedList &&list,
+		const QString &insertTextOnCancel = QString());
 	bool confirmSendingFiles(
 		QImage &&image,
 		QByteArray &&content,
@@ -633,6 +636,8 @@ private:
 	std::shared_ptr<Data::HistoryHeldMessages> _newsHeld;
 	HistoryView::CornerButtons _cornerButtons;
 	std::unique_ptr<Controls::StashManager> _stash;
+	struct PendingFiles;
+	std::vector<std::shared_ptr<PendingFiles>> _pendingFiles;
 	QPointer<SendFilesBox> _sendFilesBox;
 	std::unique_ptr<Support::Autocomplete> _supportAutocomplete;
 	rpl::lifetime _topicLifetime;

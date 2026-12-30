@@ -46,6 +46,9 @@ public:
 			u"مرحبا",
 			u"한글",
 			u"שלום",
+			u"हिन्दी",
+			u"𝒜𝓑 𝔗 𝕮 ℳ",
+			u"⛧ ☣ ֍",
 		};
 		constexpr auto count = int(samples.size()) * 3 + 1;
 		if (_index >= count) {

@@ -25,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QSemaphore>
 #include <QtCore/QMimeData>
 
+#include <atomic>
+
 namespace Storage {
 namespace {
 
@@ -344,9 +346,8 @@ MimeDataState ComputeMimeDataState(const QMimeData *data) {
 		: MimeDataState::Files;
 }
 
-PreparedList PrepareMediaList(
+PreparedList CollectMediaFiles(
 		const QList<QUrl> &files,
-		int previewWidth,
 		bool premium,
 		Fn<void(const PreparedList &)> errorCallback) {
 	auto locals = QStringList();
@@ -364,16 +365,11 @@ PreparedList PrepareMediaList(
 		}
 		locals.push_back(Platform::File::UrlToLocal(url));
 	}
-	return PrepareMediaList(
-		locals,
-		previewWidth,
-		premium,
-		std::move(errorCallback));
+	return CollectMediaFiles(locals, premium, std::move(errorCallback));
 }
 
-PreparedList PrepareMediaList(
+PreparedList CollectMediaFiles(
 		const QStringList &files,
-		int previewWidth,
 		bool premium,
 		Fn<void(const PreparedList &)> errorCallback) {
 	auto result = PreparedList();
@@ -423,19 +419,15 @@ PreparedList PrepareMediaList(
 			result.filesToProcess.back().size = filesize;
 		}
 	}
-	PrepareDetailsInParallel(result, previewWidth);
 	return result;
 }
 
-PreparedList PrepareMediaFromImage(
-		QImage &&image,
-		QByteArray &&content,
-		int previewWidth) {
+PreparedList CollectMediaImage(QImage &&image, QByteArray &&content) {
 	Expects(!image.isNull());
 
 	auto result = PreparedList();
 	auto file = PreparedFile(QString());
-	file.content = content;
+	file.content = std::move(content);
 	if (file.content.isEmpty()) {
 		file.information = std::make_unique<PreparedFileInformation>();
 		const auto animated = false;
@@ -445,6 +437,71 @@ PreparedList PrepareMediaFromImage(
 			file.information);
 	}
 	result.files.push_back(std::move(file));
+	return result;
+}
+
+void PrepareMediaDetailsAsync(
+		PreparedList &&list,
+		int previewWidth,
+		Fn<void(PreparedList&&)> done) {
+	Expects(list.error == PreparedList::Error::None);
+	Expects(!list.files.empty() && list.files.size() <= Ui::MaxAlbumItems());
+
+	// Never keep references to a widget or to the clipboard in a worker.
+	// Each worker has its own file. Only the last one posts the result.
+	struct Batch {
+		PreparedList list;
+		Fn<void(PreparedList&&)> done;
+		std::atomic<int> remaining = 0;
+	};
+	const auto batch = std::make_shared<Batch>();
+	batch->list = std::move(list);
+	batch->done = std::move(done);
+	const auto count = int(batch->list.files.size());
+	batch->remaining = count;
+	const auto sideLimit = PhotoSideLimit();
+	for (auto i = 0; i != count; ++i) {
+		crl::async([=] {
+			PrepareDetails(batch->list.files[i], previewWidth, sideLimit);
+			if (--batch->remaining == 0) {
+				crl::on_main([=] {
+					const auto callback = std::move(batch->done);
+					callback(std::move(batch->list));
+				});
+			}
+		});
+	}
+}
+
+PreparedList PrepareMediaList(
+		const QList<QUrl> &files,
+		int previewWidth,
+		bool premium,
+		Fn<void(const PreparedList &)> errorCallback) {
+	auto result = CollectMediaFiles(files, premium, std::move(errorCallback));
+	if (result.error == PreparedList::Error::None) {
+		PrepareDetailsInParallel(result, previewWidth);
+	}
+	return result;
+}
+
+PreparedList PrepareMediaList(
+		const QStringList &files,
+		int previewWidth,
+		bool premium,
+		Fn<void(const PreparedList &)> errorCallback) {
+	auto result = CollectMediaFiles(files, premium, std::move(errorCallback));
+	if (result.error == PreparedList::Error::None) {
+		PrepareDetailsInParallel(result, previewWidth);
+	}
+	return result;
+}
+
+PreparedList PrepareMediaFromImage(
+		QImage &&image,
+		QByteArray &&content,
+		int previewWidth) {
+	auto result = CollectMediaImage(std::move(image), std::move(content));
 	PrepareDetailsInParallel(result, previewWidth);
 	return result;
 }

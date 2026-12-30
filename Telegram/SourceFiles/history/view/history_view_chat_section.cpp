@@ -2140,12 +2140,9 @@ void ChatWidget::chooseAttach(
 			}
 		} else {
 			const auto premium = controller()->session().user()->isPremium();
-			auto list = Storage::PrepareMediaList(
-				result.paths,
-				st::sendMediaPreviewSize,
-				premium);
+			auto list = Storage::CollectMediaFiles(result.paths, premium);
 			list.overrideSendImagesAsPhotos = overrideSendImagesAsPhotos;
-			confirmSendingFiles(std::move(list));
+			prepareSendingFiles(std::move(list));
 		}
 	}), nullptr);
 }
@@ -2167,11 +2164,7 @@ bool ChatWidget::confirmSendingFiles(
 				&& !_composeControls->isEditingMessage()) {
 				const auto files = Storage::FolderFilesForSending(folder);
 				if (!files.isEmpty()) {
-					auto list = Storage::PrepareMediaList(
-						files,
-						st::sendMediaPreviewSize,
-						premium);
-					confirmSendingFiles(std::move(list), QString());
+					prepareSendingFiles(Storage::CollectMediaFiles(files, premium));
 				}
 			} else {
 				auto list = Ui::PreparedList();
@@ -2180,16 +2173,12 @@ bool ChatWidget::confirmSendingFiles(
 			}
 			return true;
 		}
-		auto list = Storage::PrepareMediaList(
-			urls,
-			st::sendMediaPreviewSize,
-			premium);
+		auto list = Storage::CollectMediaFiles(urls, premium);
 		if (list.error != Ui::PreparedList::Error::NonLocalUrl) {
 			if (list.error == Ui::PreparedList::Error::None
 				|| !hasImage) {
-				const auto emptyTextOnCancel = QString();
 				list.overrideSendImagesAsPhotos = overrideSendImagesAsPhotos;
-				confirmSendingFiles(std::move(list), emptyTextOnCancel);
+				prepareSendingFiles(std::move(list));
 				return true;
 			}
 		}
@@ -2204,6 +2193,48 @@ bool ChatWidget::confirmSendingFiles(
 		return true;
 	}
 	return false;
+}
+
+struct ChatWidget::PendingFiles {
+	FullMsgId editId;
+	QString insertTextOnCancel;
+	std::optional<Ui::PreparedList> ready;
+};
+
+bool ChatWidget::prepareSendingFiles(
+		Ui::PreparedList &&list,
+		const QString &insertTextOnCancel) {
+	if (list.error != Ui::PreparedList::Error::None || list.files.empty()) {
+		return confirmSendingFiles(std::move(list), insertTextOnCancel);
+	}
+	const auto pending = std::make_shared<PendingFiles>();
+	pending->editId = _composeControls->editMsgId();
+	pending->insertTextOnCancel = insertTextOnCancel;
+	_pendingFiles.push_back(pending);
+	Storage::PrepareMediaDetailsAsync(
+		std::move(list),
+		st::sendMediaPreviewSize,
+		crl::guard(this, [=](Ui::PreparedList &&prepared) {
+			pending->ready.emplace(std::move(prepared));
+			// A second paste may finish first. Preserve input order and
+			// append to an open preview instead of replacing its caption.
+			const auto weak = base::make_weak(this);
+			while (weak && !_pendingFiles.empty() && _pendingFiles.front()->ready) {
+				const auto item = _pendingFiles.front();
+				_pendingFiles.erase(_pendingFiles.begin());
+				if (isHidden() || item->editId != _composeControls->editMsgId()) {
+					continue;
+				}
+				if (_sendFilesBox && !_sendFilesBox->isHidden() && !item->editId) {
+					_sendFilesBox->addFiles(std::move(*item->ready));
+				} else {
+					confirmSendingFiles(
+						std::move(*item->ready),
+						item->insertTextOnCancel);
+				}
+			}
+		}));
+	return true;
 }
 
 bool ChatWidget::confirmSendingFiles(
@@ -2359,12 +2390,11 @@ bool ChatWidget::confirmSendingFiles(
 		return false;
 	}
 
-	auto list = Storage::PrepareMediaFromImage(
+	auto list = Storage::CollectMediaImage(
 		std::move(image),
-		std::move(content),
-		st::sendMediaPreviewSize);
+		std::move(content));
 	list.overrideSendImagesAsPhotos = overrideSendImagesAsPhotos;
-	return confirmSendingFiles(std::move(list), insertTextOnCancel);
+	return prepareSendingFiles(std::move(list), insertTextOnCancel);
 }
 
 bool ChatWidget::showSlowmodeError() {
@@ -4576,8 +4606,8 @@ bool ChatWidget::confirmSendingFiles(
 		const QStringList &files,
 		const QString &insertTextOnCancel) {
 	const auto premium = controller()->session().user()->isPremium();
-	return confirmSendingFiles(
-		Storage::PrepareMediaList(files, st::sendMediaPreviewSize, premium),
+	return prepareSendingFiles(
+		Storage::CollectMediaFiles(files, premium),
 		insertTextOnCancel);
 }
 
@@ -6408,11 +6438,7 @@ bool ChatWidget::handleDrawToReplyRequest(Data::DrawToReplyRequest request) {
 					replyToMessage({ .messageId = replyTo });
 				}
 			}
-			auto list = Storage::PrepareMediaFromImage(
-				std::move(result),
-				QByteArray(),
-				st::sendMediaPreviewSize);
-			confirmSendingFiles(std::move(list));
+			confirmSendingFiles(std::move(result), QByteArray());
 		}));
 	return true;
 }

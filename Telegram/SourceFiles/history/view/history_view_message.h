@@ -625,7 +625,7 @@ private:
 	mutable std::unique_ptr<Ui::Text::LayoutCache> _textLayoutCache;
 	mutable std::unique_ptr<TranscribeButton> _summarize;
 
-	mutable Ui::Text::String _fromName;
+	mutable std::shared_ptr<const Ui::Text::String> _fromName;
 	mutable std::unique_ptr<Ui::Text::CustomEmoji> _fromNameVerification;
 	mutable std::unique_ptr<FromNameStatus> _fromNameStatus;
 	mutable std::unique_ptr<Ui::RoundCheckbox> _selectionRoundCheckbox;

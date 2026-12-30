@@ -321,10 +321,34 @@ QSize ComputeStickerSize(not_null<DocumentData*> document, QSize box) {
 	return HistoryView::NonEmptySize(request.size(dimensions, 8) / ratio);
 }
 
-not_null<DocumentData*> GenerateLocalSticker(
+namespace {
+
+using LocalTgsCache = base::flat_map<QString, not_null<DocumentData*>>;
+
+[[nodiscard]] LocalTgsCache *LocalTgsFor(not_null<Main::Session*> session) {
+	struct Session {
+		base::weak_ptr<Main::Session> session;
+		LocalTgsCache cache;
+	};
+	static auto Map = std::vector<Session>();
+	for (auto i = begin(Map); i != end(Map);) {
+		if (const auto strong = i->session.get()) {
+			if (strong == session) {
+				return &i->cache;
+			}
+			++i;
+		} else {
+			i = Map.erase(i);
+		}
+	}
+	Map.push_back({ .session = session });
+	return &Map.back().cache;
+}
+
+[[nodiscard]] std::shared_ptr<FileLoadTask> LocalStickerTask(
 		not_null<Main::Session*> session,
 		const QString &path) {
-	auto task = FileLoadTask(FileLoadTask::Args{
+	return std::make_shared<FileLoadTask>(FileLoadTask::Args{
 		.session = session,
 		.filepath = path,
 		.type = SendMediaType::File,
@@ -332,7 +356,12 @@ not_null<DocumentData*> GenerateLocalSticker(
 		.caption = {},
 		.idOverride = LocalStickerId(path),
 	});
-	task.process({ .generateGoodThumbnail = false });
+}
+
+[[nodiscard]] not_null<DocumentData*> FinishLocalSticker(
+		not_null<Main::Session*> session,
+		const QString &path,
+		const FileLoadTask &task) {
 	const auto result = task.peekResult();
 	Assert(result != nullptr);
 	const auto document = session->data().processDocument(
@@ -342,49 +371,79 @@ not_null<DocumentData*> GenerateLocalSticker(
 			"WEBP",
 			result->thumbbytes));
 	document->setLocation(Core::FileLocation(path));
-
 	Ensures(document->sticker());
 	return document;
+}
+
+[[nodiscard]] QString LocalTgsPath(const QString &name) {
+	return u":/animations/"_q + name + u".tgs"_q;
+}
+
+} // namespace
+
+not_null<DocumentData*> GenerateLocalSticker(
+		not_null<Main::Session*> session,
+		const QString &path) {
+	const auto task = LocalStickerTask(session, path);
+	task->process({ .generateGoodThumbnail = false });
+	return FinishLocalSticker(session, path, *task);
+}
+
+void PreloadLocalTgsStickers(
+		not_null<Main::Session*> session,
+		const QStringList &names) {
+	// Keep the expensive Lottie parse and WebP encoder off the mouse
+	// event. Only the main thread touches documents and the session cache.
+	struct Job {
+		QString name;
+		std::shared_ptr<FileLoadTask> task;
+	};
+	auto jobs = std::vector<Job>();
+	const auto cache = LocalTgsFor(session);
+	for (const auto &name : names) {
+		if (!cache->contains(name)) {
+			jobs.push_back({ name, LocalStickerTask(session, LocalTgsPath(name)) });
+		}
+	}
+	if (jobs.empty()) {
+		return;
+	}
+	const auto weak = base::make_weak(session);
+	crl::async([weak, jobs = std::move(jobs)]() mutable {
+		for (auto &job : jobs) {
+			job.task->process({ .generateGoodThumbnail = false });
+			crl::on_main([weak, job = std::move(job)] {
+				const auto strong = weak.get();
+				if (!strong || LocalTgsFor(strong)->contains(job.name)) {
+					return;
+				}
+				const auto document = FinishLocalSticker(
+					strong,
+					LocalTgsPath(job.name),
+					*job.task);
+				LocalTgsFor(strong)->emplace(job.name, document);
+			});
+		}
+	});
 }
 
 not_null<DocumentData*> GenerateLocalTgsSticker(
 		not_null<Main::Session*> session,
 		const QString &name,
 		bool useTextColor) {
-	const auto cache = [&] {
-		struct Session {
-			base::weak_ptr<Main::Session> session;
-			base::flat_map<QString, not_null<DocumentData*>> cache;
-		};
-		static auto Map = std::vector<Session>();
-		for (auto i = begin(Map); i != end(Map);) {
-			if (const auto strong = i->session.get()) {
-				if (strong == session) {
-					return &i->cache;
-				}
-				++i;
-			} else {
-				i = Map.erase(i);
-			}
-		}
-		Map.push_back({ .session = session });
-		return &Map.back().cache;
-	}();
-
+	const auto cache = LocalTgsFor(session);
 	const auto key = useTextColor ? (name + u"/:/1"_q) : name;
 	const auto i = cache->find(key);
 	if (i != end(*cache)) {
 		return i->second;
 	}
 
-	const auto result = GenerateLocalSticker(
-		session,
-		u":/animations/"_q + name + u".tgs"_q);
+	const auto result = GenerateLocalSticker(session, LocalTgsPath(name));
 	if (useTextColor) {
 		result->overrideEmojiUsesTextColor(true);
 	}
 
-	cache->emplace(key, result);
+	LocalTgsFor(session)->emplace(key, result);
 
 	Ensures(result->sticker()->isLottie());
 	return result;
