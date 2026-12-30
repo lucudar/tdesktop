@@ -6,6 +6,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "telewhite/telewhite_settings.h"
 
+#include "telewhite/telewhite_sheet.h"
+
 #include "base/platform/base_platform_info.h"
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -55,6 +57,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_basic.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
 
@@ -350,8 +353,18 @@ int NavRow::resizeGetHeight(int) {
 void NavRow::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	const auto over = isOver() || isDown();
-	p.fillRect(e->rect(), over ? _st.textBgOver : _st.textBg);
-	paintRipple(p, 0, 0);
+	Telewhite::PaintSettingsRow(
+		p,
+		this,
+		st::roundRadiusLarge,
+		_st.textFg->c,
+		_st.textBgOver->c,
+		over,
+		hasActiveRipple(),
+		[&](bool hovered) {
+			p.fillRect(e->rect(), hovered ? _st.textBgOver : _st.textBg);
+		},
+		[&](const QColor *color) { paintRipple(p, 0, 0, color); });
 
 	const auto outer = width();
 	const auto full = height();
@@ -368,7 +381,7 @@ void NavRow::paintEvent(QPaintEvent *e) {
 	const auto skip = st::settingsButtonRightSkip / 2;
 	const auto left = _st.padding.left();
 	auto right = (_help ? _help->x() : arrowLeft) - skip;
-	if (!_status.isEmpty()) {
+	if (!_status.isEmpty() && right > left + skip) {
 		const auto statusWidth = std::min(
 			_status.maxWidth(),
 			std::max((right - left) / 2, 0));
@@ -382,7 +395,10 @@ void NavRow::paintEvent(QPaintEvent *e) {
 			outer);
 		right -= statusWidth + skip;
 	}
-	const auto available = std::max(right - left, 0);
+	const auto available = right - left;
+	if (available <= 0) {
+		return;
+	}
 	const auto lines = _st.height + st::defaultTextStyle.font->height;
 	const auto top = (full - lines) / 2;
 	p.setPen(over ? _st.textFgOver : _st.textFg);

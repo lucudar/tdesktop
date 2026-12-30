@@ -686,18 +686,18 @@ inline void LiquidCardTint(
 	shape.addRoundedRect(card, radius, radius);
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing);
-	p.setClipPath(shape);
+	p.setClipPath(shape, Qt::IntersectClip);
 	if (!ambient.isNull()) {
+		p.save();
 		p.setCompositionMode(dark
 			? QPainter::CompositionMode_Screen
 			: QPainter::CompositionMode_Multiply);
-		p.setOpacity(dark ? 1. : 0.7);
+		p.setOpacity(p.opacity() * (dark ? 0.58 : 0.50));
 		LiquidAmbientPaint(p, ambient, card.toAlignedRect(), origin);
-		p.setOpacity(1.);
-		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+		p.restore();
 	}
 	if (dark) {
-		p.fillPath(shape, QColor(255, 255, 255, 11));
+		p.fillPath(shape, QColor(255, 255, 255, 7));
 	}
 	p.restore();
 }

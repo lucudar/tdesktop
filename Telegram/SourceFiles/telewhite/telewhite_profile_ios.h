@@ -44,7 +44,7 @@ inline constexpr auto kIosDividerOpacity = 0.3;
 inline constexpr auto kProfileCardProperty = "telewhiteProfileCard";
 
 [[nodiscard]] inline bool IosProfileShown() {
-	return GlassProfileShown() && Enabled(Mod::ProfileIos);
+	return GlassProfileShown();
 }
 
 // The circle of an action button of this size: it takes the top of
@@ -197,7 +197,7 @@ inline constexpr auto kProfileCardGap = 8;
 inline constexpr auto kIosProfileCardGap = 12;
 
 [[nodiscard]] inline int ProfileCardGap() {
-	return style::ConvertScale(Enabled(Mod::ProfileIos)
+	return style::ConvertScale(GlassProfileShown()
 		? kIosProfileCardGap
 		: kProfileCardGap);
 }

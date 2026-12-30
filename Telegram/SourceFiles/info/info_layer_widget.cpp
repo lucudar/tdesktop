@@ -363,6 +363,22 @@ void LayerWidget::paintEvent(QPaintEvent *e) {
 
 	const auto clip = e->rect();
 	const auto radius = st::boxRadius;
+	if (Telewhite::GlassUiEnabled()
+		&& _contentWrap->content()
+		&& _contentWrap->content()->property(Telewhite::kSettingsPage).toBool()
+		&& !_contentWrap->bottomSkipRounding()) {
+		// The bottom padding belongs to the same image as the page.
+		// During a slide its cached pages may also leave the top open.
+		const auto animating = _contentWrap->animatingShow();
+		const auto bottom = QRect(0, height() - radius, width(), radius);
+		const auto region = animating
+			? e->region()
+			: e->region().intersected(bottom);
+		if (region.isEmpty()
+			|| Telewhite::SheetFrame::PaintBody(this, p, region, true)) {
+			return;
+		}
+	}
 	const auto &corners = Ui::CachedCornerPixmaps(Ui::BoxCorners);
 	if (!_tillBottom) {
 		const auto bottom = QRect{ 0, height() - radius, width(), radius };

@@ -268,6 +268,9 @@ public:
 		QPoint point,
 		UpdateCallback &&updateCallback);
 	void stopLastRipple();
+	[[nodiscard]] bool hasActiveRipple() const {
+		return _ripple != nullptr;
+	}
 	void paintRipple(
 		QPainter &p,
 		const style::PeerListItem &st,

@@ -277,7 +277,7 @@ protected:
 		}
 		auto look = LiquidLook();
 		look.dark = (_now.body.lightnessF() < 0.5);
-		look.shine = GlassTuningRef().shine;
+		look.shine = std::min(GlassTuningRef().shine, 1.25) * 0.72;
 		LiquidRim(p, _shape, _radius, look, _now.line);
 	}
 

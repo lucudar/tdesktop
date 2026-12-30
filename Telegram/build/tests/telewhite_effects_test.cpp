@@ -328,6 +328,99 @@ void CheckSurfaces() {
 	Check(flat.pixelColor(0, 0) == dark, "no glass with setting off");
 }
 
+void CheckSettingsRows() {
+	using namespace Telewhite;
+	auto sheet = QWidget();
+	auto row = QWidget(&sheet);
+	row.resize(392, 40);
+	sheet.setProperty(kSettingsPage, true);
+	auto backgrounds = 0;
+	auto ripples = 0;
+	const auto render = [&](bool dark, double scale, bool over, bool ripple) {
+		const auto bg = dark ? QColor(31, 25, 44) : QColor(248, 248, 250);
+		const auto ink = dark ? QColor(Qt::white) : QColor(Qt::black);
+		auto result = QImage(row.size() * scale, QImage::Format_ARGB32_Premultiplied);
+		result.setDevicePixelRatio(scale);
+		result.fill(bg);
+		auto p = QPainter(&result);
+		PaintSettingsRow(p, &row, 6., ink, Qt::blue, over, ripple,
+			[&](bool) { ++backgrounds; },
+			[&](const QColor *color) {
+				++ripples;
+				if (color) {
+					p.fillRect(row.rect(), Qt::red);
+				}
+			});
+		p.end();
+		return result;
+	};
+	SetGlassUiEnabled(true);
+	for (const auto dark : { false, true }) {
+		for (const auto scale : { 1., 1.25, 1.5, 1.75, 2. }) {
+			const auto idle = render(dark, scale, false, false);
+			const auto center = idle.rect().center();
+			const auto base = qGray(idle.pixel(center));
+			for (const auto shine : { 0., 1., 2. }) {
+				GlassTuningRef().shine = shine;
+				const auto active = render(dark, scale, true, false);
+				const auto mid = qGray(active.pixel(center));
+				Check((dark ? mid - base : base - mid) >= 8, "visible feedback");
+				for (auto y = 0; y < active.height(); ++y) {
+					const auto value = qGray(active.pixel(center.x(), y));
+					Check(std::abs(value - base) <= 27, "quiet top reflection");
+					Check(active.pixel(0, y) == idle.pixel(0, y), "inset hover");
+				}
+			}
+			const auto pressed = render(dark, scale, false, true);
+			Check(pressed.pixelColor(center) == Qt::red, "ripple on release");
+			Check(pressed.pixel(0, 0) == idle.pixel(0, 0), "clipped ripple");
+		}
+	}
+	Check(backgrounds == 0 && ripples == 10, "no idle sheet paint");
+	SetGlassUiEnabled(false);
+	render(true, 1., true, false);
+	Check(backgrounds == 1 && ripples == 11, "classic row callbacks");
+	GlassTuningRef() = GlassTuning();
+}
+
+void CheckSheetSlides() {
+	using namespace Telewhite;
+	for (const auto ratio : { 1., 2. }) {
+		const auto size = QSize(391, 130);
+		auto a = QPixmap(size * ratio);
+		auto b = QPixmap(size * ratio);
+		a.setDevicePixelRatio(ratio);
+		b.setDevicePixelRatio(ratio);
+		a.fill(Qt::red);
+		b.fill(Qt::blue);
+		for (const auto custom : { false, true }) {
+			for (auto i = 0; i <= 32; ++i) {
+				auto dst = QImage(a.size(), QImage::Format_ARGB32_Premultiplied);
+				dst.setDevicePixelRatio(ratio);
+				dst.fill(Qt::green);
+				auto p = QPainter(&dst);
+				p.setClipRect(0, 0, size.width() - 1, size.height());
+				const auto clip = p.clipRegion();
+				PaintSheetSlide(p, a, b, 8, custom, i / 32.);
+				Check(p.opacity() == 1. && p.clipRegion() == clip, "slide state");
+				p.end();
+				Check(dst.pixelColor(0, 0) == Qt::green, "fixed header corners");
+				Check(dst.pixelColor(dst.width() - 1, 34) == Qt::green, "slide clip");
+				Check((dst.pixelColor(150, 0) != Qt::green) == custom, "top skip");
+				auto right = false;
+				for (auto x = 0; x < dst.width() - ratio; ++x) {
+					const auto color = dst.pixelColor(x, 34);
+					right = right || color == Qt::blue;
+					Check(color == (right ? Qt::blue : Qt::red), "one opaque edge");
+					if (i == 0 || i == 32) {
+						Check(right == (i == 32), "slide endpoints");
+					}
+				}
+			}
+		}
+	}
+}
+
 void CheckPageFrost() {
 	using namespace Telewhite;
 	auto stack = QWidget();
@@ -351,6 +444,32 @@ void CheckPageFrost() {
 		p.end();
 		return dst;
 	};
+	// Header, content and bottom padding must be slices of the same
+	// image, including the corners when the window is short.
+	for (const auto h : { 123, 302 }) {
+		stack.resize(480, 410);
+		layer.setGeometry(30, 30, 392, h);
+		page.setGeometry(0, 56, 392, h - 64);
+		auto whole = QImage(layer.size(), QImage::Format_ARGB32_Premultiplied);
+		whole.fill(Qt::transparent);
+		auto parts = whole.copy();
+		{
+			auto p = QPainter(&whole);
+			Check(SheetFrame::PaintBody(&layer, p, layer.rect(), true), "full frame");
+		}
+		{
+			auto p = QPainter(&parts);
+			Check(SheetFrame::PaintBody(&layer, p, QRect(0, 0, 392, 56), true),
+				"header paint");
+			p.drawImage(page.pos(), render(page.rect(), true));
+			Check(SheetFrame::PaintBody(&layer, p, QRect(0, h - 8, 392, 8), true),
+				"footer paint");
+		}
+		Check(whole == parts, "continuous footer and header");
+	}
+	stack.resize(340, 320);
+	layer.setGeometry(20, 20, 295, 265);
+	page.setGeometry(0, 42, 218, 125);
 	const auto full = render(page.rect(), true);
 	const auto clip = QRect(20, 20, 100, 40);
 	const auto part = render(clip, true);
@@ -412,6 +531,8 @@ void CheckWorker() {
 int main(int argc, char **argv) {
 	const auto app = QApplication(argc, argv);
 	CheckSurfaces();
+	CheckSettingsRows();
+	CheckSheetSlides();
 	CheckPageFrost();
 	CheckAmbient();
 	CheckReduction();

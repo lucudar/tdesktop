@@ -6,6 +6,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "telewhite/telewhite_mods.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "base/platform/base_platform_info.h"
 #include "base/unixtime.h"
 #include "core/application.h"
@@ -22,6 +24,19 @@ namespace Telewhite {
 namespace {
 
 constexpr auto kModsCount = int(Mod::kCount);
+
+// Retain the old keys for compatibility, but a legacy per-block value
+// must never override the master switch or create another subscription.
+[[nodiscard]] Mod EffectiveMod(Mod mod) {
+	switch (mod) {
+	case Mod::GlassChats:
+	case Mod::GlassProfile:
+	case Mod::ProfileIos:
+	case Mod::ProfileTint:
+	case Mod::ProfileBlur: return Mod::GlassUi;
+	default: return mod;
+	}
+}
 
 [[nodiscard]] std::string_view Key(Mod mod) {
 	switch (mod) {
@@ -233,11 +248,15 @@ constexpr auto kRegistrationPoints = std::array<RegistrationPoint, 33>{ {
 void LoadMods(not_null<Core::Settings*> settings) {
 	auto &values = Values();
 	for (auto i = 0; i != kModsCount; ++i) {
+		if (EffectiveMod(Mod(i)) != Mod(i)) {
+			continue;
+		}
 		values[i] = !Removed(Mod(i))
 			&& settings->readPref<bool>(
 				Key(Mod(i)),
 				DefaultValue(Mod(i)));
 	}
+	SetGlassUiEnabled(values[int(Mod::GlassUi)].current());
 	auto &options = OptionValues();
 	auto bubbleRadiusSet = false;
 	for (auto i = 0; i != kOptionsCount; ++i) {
@@ -335,6 +354,7 @@ rpl::producer<int> OptionValue(Option option) {
 }
 
 bool LoadedValue(Mod mod) {
+	mod = EffectiveMod(mod);
 	const auto &loaded = Loaded();
 	return loaded.loaded
 		? loaded.mods[int(mod)]
@@ -386,6 +406,10 @@ rpl::producer<bool> EnabledValue(Mod mod) {
 }
 
 void SetEnabled(Mod mod, bool enabled) {
+	mod = EffectiveMod(mod);
+	if (mod == Mod::GlassUi) {
+		SetGlassUiEnabled(enabled);
+	}
 	if (Removed(mod)) {
 		enabled = false;
 	}

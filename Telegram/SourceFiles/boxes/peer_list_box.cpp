@@ -2228,7 +2228,8 @@ void PeerListContent::paintRowContent(
 			st::roundRadiusLarge,
 			st.button.textBgOver->c,
 			selected,
-			[&] { row->paintRipple(p, st, 0, 0, outerWidth); });
+			[&] { row->paintRipple(p, st, 0, 0, outerWidth); },
+			row->hasActiveRipple());
 	} else {
 		p.fillRect(0, 0, outerWidth, _rowHeight, bg);
 		row->paintRipple(p, st, 0, 0, outerWidth);

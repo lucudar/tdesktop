@@ -1,9 +1,12 @@
 #include "settings/detailed_settings_button.h"
 
+#include "telewhite/telewhite_sheet.h"
+
 #include "ui/wrap/vertical_layout.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 
+#include "styles/style_basic.h"
 #include "styles/style_settings.h"
 
 DetailedSettingsButton::DetailedSettingsButton(
@@ -124,10 +127,18 @@ void DetailedSettingsButton::onStateChanged(
 void DetailedSettingsButton::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	const auto over = isOver() || isDown();
-	p.fillRect(
-		e->rect(),
-		over ? _style.button.textBgOver : _style.button.textBg);
-	paintRipple(p, 0, 0);
+	Telewhite::PaintSettingsRow(
+		p,
+		this,
+		st::roundRadiusLarge,
+		_style.button.textFg->c,
+		_style.button.textBgOver->c,
+		over,
+		hasActiveRipple(),
+		[&](bool hovered) {
+			p.fillRect(e->rect(), hovered ? _style.button.textBgOver : _style.button.textBg);
+		},
+		[&](const QColor *color) { paintRipple(p, 0, 0, color); });
 
 	paintIcon(p);
 

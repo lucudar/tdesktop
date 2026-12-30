@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "telewhite_liquid.h"
 #include "telewhite_liquid_fast.h"
 #include "telewhite_live.h"
+#include "telewhite_surface.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QVariant>
@@ -76,6 +77,42 @@ inline void GlassSheetCount(int delta) {
 		}
 	}
 	return false;
+}
+
+// Shared by the library settings button, detailed rows and Telewhite
+// navigation. The parent owns the idle background of a glass sheet.
+template <typename Background, typename Ripple>
+inline void PaintSettingsRow(
+		QPainter &p,
+		const QWidget *widget,
+		double unit,
+		QColor ink,
+		QColor hover,
+		bool selected,
+		bool hasRipple,
+		Background background,
+		Ripple ripple) {
+	if (!GlassUiEnabled()) {
+		background(selected);
+		ripple(nullptr);
+		return;
+	}
+	const auto transparent = InsideSettingsPage(widget) || InsideGlassSheet(widget);
+	if (!transparent) {
+		background(false);
+	}
+	if (!selected && !hasRipple) {
+		return;
+	}
+	ink.setAlphaF(0.09f);
+	PaintSurfaceRow(
+		p,
+		widget->rect(),
+		unit,
+		transparent ? ink : hover,
+		selected,
+		[&] { ripple(transparent ? &ink : nullptr); },
+		hasRipple);
 }
 
 // A reduced copy of a 32 bit image: a pixel is the average of a 4x4 grid

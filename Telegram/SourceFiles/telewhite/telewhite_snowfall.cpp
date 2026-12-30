@@ -736,8 +736,7 @@ GlassScroll::GlassScroll(
 
 	EnabledValue(
 		Mod::GlassUi
-	) | rpl::skip(1) | rpl::on_next([=](bool enabled) {
-		SetGlassUiEnabled(enabled);
+	) | rpl::skip(1) | rpl::on_next([=](bool) {
 		relayout();
 	}, _lifetime);
 }
@@ -850,11 +849,6 @@ void SetupChatSnowfall(
 		not_null<Ui::RpWidget*> parent,
 		rpl::producer<QRect> geometry) {
 	InstallGlassBackdrop();
-	EnabledValue(
-		Mod::GlassUi
-	) | rpl::on_next([](bool enabled) {
-		SetGlassUiEnabled(enabled);
-	}, parent->lifetime());
 
 	const auto scroll = parent->lifetime().make_state<rpl::variable<QRect>>(
 		std::move(geometry));

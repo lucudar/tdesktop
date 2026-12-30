@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QVariant>
+#include <QtGui/QPixmap>
 #include <QtWidgets/QWidget>
 
 namespace Telewhite {
@@ -35,6 +36,39 @@ inline void SetGlassUiEnabled(bool enabled) {
 	if (const auto app = QCoreApplication::instance()) {
 		app->setProperty("telewhiteGlassMenus", enabled);
 	}
+}
+
+// The two cached pages of an Info layer share one moving edge. Alpha
+// blending two pages would show the previous page through the new text.
+// Keep the top corners in layer coordinates while the content moves.
+inline void PaintSheetSlide(
+		QPainter &p,
+		const QPixmap &left,
+		const QPixmap &right,
+		int topSkip,
+		bool customHeader,
+		double progress) {
+	const auto width = left.deviceIndependentSize().toSize().width();
+	const auto height = std::max(
+		left.deviceIndependentSize().toSize().height(),
+		right.deviceIndependentSize().toSize().height());
+	const auto t = std::clamp(progress, 0., 1.);
+	const auto edge = qRound(width * (1. - t * t * (3. - 2. * t)));
+	p.save();
+	if (customHeader && topSkip > 0) {
+		auto clip = QPainterPath();
+		clip.addRoundedRect(QRectF(0, 0, width, height + topSkip), topSkip, topSkip);
+		p.setClipPath(clip, Qt::IntersectClip);
+	} else {
+		p.setClipRect(0, topSkip, width, height - topSkip, Qt::IntersectClip);
+	}
+	if (edge > 0) {
+		p.drawPixmap(edge - width, 0, left);
+	}
+	if (edge < width) {
+		p.drawPixmap(edge, 0, right);
+	}
+	p.restore();
 }
 
 // The design studio values, set by Telewhite::ApplyDesign().
@@ -110,7 +144,6 @@ public:
 		const auto row = (_kind == SurfaceKind::Row);
 		const auto section = (_kind == SurfaceKind::Section);
 		const auto hint = (_kind == SurfaceKind::Hint);
-		const auto quiet = row || section;
 		const auto opacity = hint
 			? std::max(tuning.tint, 0.94)
 			: (_kind == SurfaceKind::Panel)
@@ -125,25 +158,38 @@ public:
 		p.save();
 		p.setRenderHint(QPainter::Antialiasing);
 		p.fillPath(_path, color);
-		// In light themes the face needs a little shade to stay visible
-		// against white. Leave the hue of destructive actions intact.
-		const auto depth = over ? 1.5 : quiet ? 0.66 : 1.;
+		// A row can use translucent foreground ink (white on dark).
+		// Its lightness tells us nothing about the underlying sheet.
+		// Keep the glint inside the shape and independent of that ink.
+		const auto shine = std::clamp(tuning.shine, 0., 1.25);
+		if (row) {
+			if (shine > 0. && over) {
+				auto glint = QLinearGradient(_bounds.topLeft(), _bounds.bottomRight());
+				glint.setColorAt(0., QColor(255, 255, 255, int(6 * shine)));
+				glint.setColorAt(0.55, QColor(255, 255, 255, 0));
+				glint.setColorAt(1., QColor(255, 255, 255, int(3 * shine)));
+				p.fillPath(_path, glint);
+			}
+			p.restore();
+			return;
+		}
+		const auto depth = shine * (section ? 0.55 : 1.);
 		const auto lift = [&](int alpha) {
-			return QColor(255, 255, 255, GlassShineAlpha(int(depth * alpha)));
+			return QColor(255, 255, 255, int(depth * alpha));
 		};
 		const auto shade = [&](int alpha) {
-			return QColor(12, 24, 42, GlassShineAlpha(int(depth * alpha)));
+			return QColor(12, 24, 42, int(depth * alpha));
 		};
 		if (tuning.shine > 0.) {
 			auto light = QLinearGradient(_bounds.topLeft(), _bounds.bottomLeft());
-			light.setColorAt(0., lift(dark ? 28 : 104));
-			light.setColorAt(0.38, dark ? lift(9) : shade(9));
-			light.setColorAt(0.83, dark ? lift(4) : shade(14));
-			light.setColorAt(1., dark ? lift(12) : shade(5));
+			light.setColorAt(0., lift(dark ? 14 : 32));
+			light.setColorAt(0.38, dark ? lift(6) : shade(6));
+			light.setColorAt(0.83, dark ? lift(3) : shade(9));
+			light.setColorAt(1., dark ? lift(7) : shade(4));
 			p.fillPath(_path, light);
 			auto look = LiquidLook();
 			look.dark = dark;
-			look.shine = tuning.shine * (quiet ? 0.65 : 1.);
+			look.shine = shine * (section ? 0.34 : 0.55);
 			LiquidRim(p, _bounds, _radius, look, _line);
 		}
 		p.restore();
@@ -176,7 +222,8 @@ inline constexpr auto kSettingsPage = "telewhiteSettingsPage";
 		return false;
 	}
 	for (auto parent = widget; parent; parent = parent->parentWidget()) {
-		if (parent->property(kSettingsPage).toBool()) {
+		if (parent->property(kSettingsPage).toBool()
+			|| parent->property("telewhiteProfileCard").isValid()) {
 			return true;
 		} else if (parent->isWindow()) {
 			break;
@@ -200,12 +247,18 @@ inline void PaintSurfaceRow(
 		double unit,
 		QColor color,
 		bool selected,
-		Callback ripple) {
+		Callback ripple,
+		bool hasRipple = true) {
+	if (!selected && !hasRipple) {
+		return;
+	}
 	const auto surface = GlassSurface(bounds, unit, SurfaceKind::Row);
 	if (selected) {
 		surface.paint(p, color, true);
 	}
-	surface.clipped(p, ripple);
+	if (hasRipple) {
+		surface.clipped(p, ripple);
+	}
 }
 
 inline void PaintSectionSurface(

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_slide_animation.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "styles/style_basic.h"
 
 
@@ -17,7 +19,10 @@ void SlideAnimation::paintContents(QPainter &p) const {
 
 	const auto slideLeft = (_direction == SlideDirection::FromLeft);
 	const auto progress = _animation.value(slideLeft ? 0. : 1.);
-	if (_withFade) {
+	if (_withFade && Telewhite::GlassUiEnabled()) {
+		Telewhite::PaintSheetSlide(
+			p, _cacheUnder, _cacheOver, _topSkip, !_mask.isNull(), progress);
+	} else if (_withFade) {
 		const auto dt = slideLeft
 			? (1. - progress)
 			: progress;
@@ -204,7 +209,11 @@ void SlideAnimation::start() {
 		std::swap(_cacheUnder, _cacheOver);
 	}
 	const auto fromBottom = (_direction == SlideDirection::FromBottom);
-	const auto curve = fromBottom ? anim::easeOutQuint : transition();
+	const auto curve = fromBottom
+		? anim::easeOutQuint
+		: (_withFade && Telewhite::GlassUiEnabled())
+		? anim::linear
+		: transition();
 	const auto duration = fromBottom
 		? (st::slideDuration * 2)
 		: (_duration ? _duration : st::slideDuration);

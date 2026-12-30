@@ -514,7 +514,10 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		if (!_roundRect) {
 			p.fillRect(e->rect(), _st.bg);
 		}
-		Telewhite::SheetFrame::PaintUnder(this, p, e->rect());
+		// A framed layer already provides the material and its rim.
+		if (Telewhite::SheetFrame::PaintUnder(this, p, e->rect())) {
+			return;
+		}
 		Telewhite::GlassSurface(
 			rect(),
 			st::roundRadiusLarge,

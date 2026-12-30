@@ -6,6 +6,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "telewhite/telewhite_tweaks.h"
 
+#include "telewhite/telewhite_surface.h"
+
 #include "api/api_blocked_peers.h"
 #include "api/api_common.h"
 #include "apiwrap.h"
@@ -445,7 +447,7 @@ constexpr auto kGlassRowSkipY = 2;
 constexpr auto kGlassRowRadius = 12;
 
 [[nodiscard]] bool GlassRowsShown() {
-	return Enabled(Mod::GlassUi) && Enabled(Mod::GlassChats);
+	return GlassUiEnabled();
 }
 
 [[nodiscard]] QRect GlassRowPill(QRect geometry) {
@@ -560,7 +562,7 @@ bool PaintGlassRow(
 	p.setBrush(bg);
 	p.drawRoundedRect(pill, radius, radius);
 	auto shine = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-	shine.setColorAt(0., QColor(255, 255, 255, active ? 46 : 22));
+	shine.setColorAt(0., QColor(255, 255, 255, GlassShineAlpha(active ? 12 : 6)));
 	shine.setColorAt(0.55, QColor(255, 255, 255, 0));
 	shine.setColorAt(1., QColor(255, 255, 255, 0));
 	p.setBrush(QBrush(shine));
@@ -569,7 +571,7 @@ bool PaintGlassRow(
 		const auto line = style::ConvertScaleExact(1.);
 		const auto half = line / 2.;
 		p.setBrush(Qt::NoBrush);
-		p.setPen(QPen(QColor(255, 255, 255, 52), line));
+		p.setPen(QPen(QColor(255, 255, 255, GlassShineAlpha(16)), line));
 		p.drawRoundedRect(
 			pill.marginsRemoved(QMarginsF(half, half, half, half)),
 			radius - half,
@@ -652,6 +654,20 @@ void ProfileCard::paintEvent(QPaintEvent *) {
 	p.setPen(Qt::NoPen);
 	p.setBrush(st::windowBg);
 	p.drawRoundedRect(card, radius, radius);
+
+	// Keep the tint under the children. Applying Screen/Multiply over
+	// the overlay changes text, avatars, and the colors of the gifts.
+	const auto place = FindProfileBackdrop(_overlay.data());
+	if (place.backdrop) {
+		p.translate(card.topLeft());
+		LiquidCardTint(
+			p,
+			place.backdrop->card(),
+			QRectF(QPointF(), card.size()),
+			radius,
+			place.origin,
+			st::windowBg->c.lightnessF() < 0.5);
+	}
 }
 
 void ProfileCard::paintOverlay(QPainter &p) const {
