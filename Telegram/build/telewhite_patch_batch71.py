@@ -633,7 +633,7 @@ _place(
 			// corners of the layer show the window behind it, they
 			// were dimmed twice and stood out as dark squares.
 			const auto telewhitePlace = raw->geometry();
-			const auto telewhiteRadius = 20. * style::ConvertScaleExact(1.);
+			const auto telewhiteRadius = Telewhite::FrameRadius(style::ConvertScaleExact(1.));
 			const auto telewhiteExtra = 3. * telewhiteRadius;
 			const auto telewhiteTop = (telewhitePlace.y() > 0);
 			const auto telewhiteBottom = (telewhitePlace.y()

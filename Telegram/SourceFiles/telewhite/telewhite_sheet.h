@@ -38,7 +38,14 @@ namespace Telewhite {
 
 // At 100% scale: the gap between the main menu and the window, the
 // rounding of the menu and of a panel.
+inline constexpr auto kNestedRowInset = "telewhiteNestedRowInset";
 inline constexpr auto kSheetSkip = 8;
+inline constexpr auto kFrameRadius = 24.;
+
+[[nodiscard]] inline double FrameRadius(double unit) {
+	const auto chosen = GlassTuningRef().uiRadius;
+	return ((chosen > 0) ? chosen : kFrameRadius) * unit;
+}
 inline constexpr auto kSheetRadius = 23.;
 inline constexpr auto kSheetPanelRadius = 18;
 
@@ -105,9 +112,11 @@ inline void PaintSettingsRow(
 		return;
 	}
 	ink.setAlphaF(0.09f);
+	const auto inset = widget->property(kNestedRowInset).toInt();
+	const auto row = widget->rect().adjusted(inset, 0, 0, 0);
 	PaintSurfaceRow(
 		p,
-		widget->rect(),
+		widget->isRightToLeft() ? row.translated(-inset, 0) : row,
 		unit,
 		transparent ? ink : hover,
 		selected,

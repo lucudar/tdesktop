@@ -74,6 +74,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
+#include "telewhite/telewhite_archive.h"
 #include "data/data_chat_filters.h"
 #include "data/data_chat_participant_status.h"
 #include "data/data_drafts.h"
@@ -2120,6 +2121,7 @@ void ApiWrap::leaveChannel(
 			channel,
 			Data::PeerUpdate::Flag::ChannelAmIn);
 	} else if (!_channelAmInRequests.contains(channel)) {
+		Telewhite::GroupLeaveRequested(channel, true);
 		auto requestId = request(MTPchannels_LeaveChannel(
 			channel->inputChannel()
 		)).done([=](const MTPUpdates &result) {
@@ -2133,6 +2135,7 @@ void ApiWrap::leaveChannel(
 			}
 		}).fail([=](const MTP::Error &error) {
 			_channelAmInRequests.remove(channel);
+			Telewhite::GroupLeaveRequested(channel, false);
 			if (channel->inNews()) {
 				chatParticipants().requestSelf(channel);
 			}
@@ -2401,6 +2404,7 @@ void ApiWrap::deleteConversation(not_null<PeerData*> peer, bool revoke) {
 	const auto chat = peer->asChat();
 	// Leaving first hands a legacy group to its successor at once.
 	if (chat && !(revoke && chat->amCreator())) {
+		Telewhite::GroupLeaveRequested(peer, true);
 		request(MTPmessages_DeleteChatUser(
 			MTP_flags(0),
 			chat->inputChat(),
@@ -2409,6 +2413,7 @@ void ApiWrap::deleteConversation(not_null<PeerData*> peer, bool revoke) {
 			applyUpdates(result);
 			deleteHistory(peer, false, revoke);
 		}).fail([=] {
+			Telewhite::GroupLeaveRequested(peer, false);
 			deleteHistory(peer, false, revoke);
 		}).send();
 	} else {

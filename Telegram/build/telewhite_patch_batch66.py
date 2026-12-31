@@ -71,37 +71,6 @@ FOOTER = []
 _place(
     FOOTER,
     SETTINGS,
-    r'''class ModsSection final : public Section<ModsSection> {
-public:
-	ModsSection(
-		QWidget *parent,
-		not_null<Window::SessionController*> controller);
-
-	[[nodiscard]] rpl::producer<QString> title() override;
-
-};''',
-    r'''class ModsSection final : public Section<ModsSection> {
-public:
-	ModsSection(
-		QWidget *parent,
-		not_null<Window::SessionController*> controller);
-
-	[[nodiscard]] rpl::producer<QString> title() override;
-
-	// Batch 66: the page ends with a gray footer, the strip of the
-	// layer under it is of the same color.
-	[[nodiscard]] const Ui::RoundRect *bottomSkipRounding() const override {
-		return &_bottomSkipRounding;
-	}
-
-private:
-	Ui::RoundRect _bottomSkipRounding{ st::boxRadius, st::boxDividerBg };
-
-};''')
-
-_place(
-    FOOTER,
-    SETTINGS,
     r'''class GroupSection final : public Section<GroupSection<G>> {
 public:
 	GroupSection(
@@ -122,7 +91,7 @@ public:
 	// Batch 66: only the page of the custom texts has a footer.
 	[[nodiscard]] const Ui::RoundRect *bottomSkipRounding() const override {
 		if constexpr (G == Group::Texts) {
-			return &_bottomSkipRounding;
+			return Telewhite::GlassUiEnabled() ? nullptr : &_bottomSkipRounding;
 		} else {
 			return nullptr;
 		}

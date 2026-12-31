@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/unread_badge_paint.h"
 
 #include "ui/ui_utility.h"
+#include "telewhite/telewhite_contrast.h"
 
 #include "styles/style_dialogs.h"
 
@@ -95,7 +96,10 @@ void CreateCircleMask(UnreadBadgeSizeData *data, int size) {
 		: unreadCount;
 }
 
-void PaintUnreadBadge(QPainter &p, const QRect &rect, const UnreadBadgeStyle &st) {
+[[nodiscard]] QColor PaintUnreadBadge(
+		QPainter &p,
+		const QRect &rect,
+		const UnreadBadgeStyle &st) {
 	Assert(rect.height() == st.size);
 
 	int index = (st.muted ? 0x03 : 0x00) + (st.active ? 0x02 : (st.selected ? 0x01 : 0x00));
@@ -132,6 +136,7 @@ void PaintUnreadBadge(QPainter &p, const QRect &rect, const UnreadBadgeStyle &st
 		p.fillRect(rect.x() + sizehalf, rect.y(), bar, rect.height(), bg);
 	}
 	p.drawPixmap(rect.x() + sizehalf + bar, rect.y(), badgeData->right[index]);
+	return bg->c;
 }
 
 } // namespace
@@ -177,15 +182,16 @@ QRect PaintUnreadBadge(
 	const auto unreadRectTop = y;
 
 	const auto badge = QRect(unreadRectLeft, unreadRectTop, unreadRectWidth, unreadRectHeight);
-	PaintUnreadBadge(p, badge, st);
+	const auto fill = PaintUnreadBadge(p, badge, st);
 
 	const auto textTop = st.textTop ? st.textTop : (unreadRectHeight - st.font->height) / 2;
 	p.setFont(st.font);
-	p.setPen(st.active
+	const auto ink = st.active
 		? st::dialogsUnreadFgActive
 		: st.selected
 		? st::dialogsUnreadFgOver
-		: st::dialogsUnreadFg);
+		: st::dialogsUnreadFg;
+	p.setPen(Telewhite::BadgeInk(ink->c, fill));
 	p.drawText(unreadRectLeft + (unreadRectWidth - unreadWidth) / 2, unreadRectTop + textTop + st.font->ascent, text);
 
 	return badge;

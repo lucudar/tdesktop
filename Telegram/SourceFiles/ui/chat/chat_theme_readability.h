@@ -25,6 +25,8 @@ void EnsureBubblesReadable(
 	const style::palette &palette,
 	const BubblesReadabilityArgs &args);
 
+void EnsureInterfaceReadable(const style::palette &palette);
+
 [[nodiscard]] bool IsDarkPalette(const style::palette &palette);
 
 [[nodiscard]] QColor EnsurePeerNameReadable(

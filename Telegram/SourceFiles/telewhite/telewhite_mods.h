@@ -6,6 +6,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include <array>
+
 class HistoryItem;
 
 namespace Core {
@@ -21,6 +23,7 @@ enum class Mod {
 	GhostStories,
 	SaveDeleted,
 	EditHistory,
+	GroupLossAlert,
 	ForwardNoAuthor,
 	MultiForward,
 	LocalPins,

@@ -46,6 +46,7 @@ constexpr auto kModsCount = int(Mod::kCount);
 	case Mod::GhostStories: return "telewhite-ghost-stories";
 	case Mod::SaveDeleted: return "telewhite-save-deleted";
 	case Mod::EditHistory: return "telewhite-edit-history";
+	case Mod::GroupLossAlert: return "telewhite-group-loss-alert";
 	case Mod::ForwardNoAuthor: return "telewhite-forward-no-author";
 	case Mod::MultiForward: return "telewhite-multi-forward";
 	case Mod::LocalPins: return "telewhite-local-pins";

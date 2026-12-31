@@ -509,7 +509,8 @@ _place(
 				frame->_outer,
 				frame->_ratio,
 				frame->_outline,
-				frame->_now);''',
+				frame->_now,
+				!frame->_opaque);''',
     r'''		if (frame->_body.isNull()) {
 			// Batch 58: how long the body of a glass layer takes.
 			const auto started = PerfNow();
@@ -519,7 +520,8 @@ _place(
 				frame->_outer,
 				frame->_ratio,
 				frame->_outline,
-				frame->_now);
+				frame->_now,
+				!frame->_opaque);
 			PerfAdd("sheet", PerfNow() - started);''')
 
 

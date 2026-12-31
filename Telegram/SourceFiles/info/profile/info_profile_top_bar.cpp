@@ -119,6 +119,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 
+#include <array>
 #include <QtGui/QClipboard>
 #include <QtGui/QDragMoveEvent>
 #include <QtGui/QGuiApplication>
@@ -2994,6 +2995,8 @@ void TopBar::updateGiftButtonsGeometry(
 				QPoint(giftPos.x() - halfSz, giftPos.y() - halfSz),
 				Size(sz));
 			gift.button->setGeometry(buttonRect);
+			gift.button->setVisible(progressCurrent > 0.8
+				&& !buttonRect.intersects(userpicRect));
 		}
 	}
 }
@@ -3682,10 +3685,7 @@ void TopBar::setupNewGifts(
 
 	constexpr auto kMaxPinnedToTopGifts = 6;
 
-	auto positions = ranges::views::iota(
-		0,
-		kMaxPinnedToTopGifts) | ranges::to_vector;
-	ranges::shuffle(positions);
+	constexpr auto positions = std::array{ 0, 3, 1, 5, 4, 2 };
 
 	for (auto i = 0;
 		i < filteredGifts.size() && i < kMaxPinnedToTopGifts;
@@ -3701,7 +3701,7 @@ void TopBar::setupNewGifts(
 			if (unique->backdrop.centerColor.isValid()
 				&& unique->backdrop.edgeColor.isValid()) {
 				entry.bg = Ui::CreateTopBgGradient(
-					Size(st::infoProfileTopBarGiftSize * 2),
+					Size(st::infoProfileTopBarGiftSize * 3 / 2),
 					unique->backdrop.centerColor,
 					anim::with_alpha(unique->backdrop.edgeColor, 0.0),
 					false);
@@ -3789,46 +3789,19 @@ QPointF TopBar::calculateGiftPosition(
 	const auto aw = userpicRect.width();
 	const auto ah = userpicRect.height();
 
-	auto giftPos = QPointF();
-	auto delayValue = 0.;
-	switch (position) {
-	case 0: // Left.
-		giftPos = QPointF(
-			acx / 2. - st::infoProfileTopBarGiftLeft.x(),
-			acy - st::infoProfileTopBarGiftLeft.y());
-		delayValue = 1.6;
-		break;
-	case 1: // Top left.
-		giftPos = QPointF(
-			acx * 2. / 3. - st::infoProfileTopBarGiftTopLeft.x(),
-			userpicRect.y() - st::infoProfileTopBarGiftTopLeft.y());
-		delayValue = 0.;
-		break;
-	case 2: // Bottom left.
-		giftPos = QPointF(
-			acx * 2. / 3. - st::infoProfileTopBarGiftBottomLeft.x(),
-			userpicRect.y() + ah - st::infoProfileTopBarGiftBottomLeft.y());
-		delayValue = 0.9;
-		break;
-	case 3: // Right.
-		giftPos = QPointF(
-			acx + aw / 2. + st::infoProfileTopBarGiftRight.x(),
-			acy - st::infoProfileTopBarGiftRight.y());
-		delayValue = 1.6;
-		break;
-	case 4: // Top right.
-		giftPos = QPointF(
-			acx + aw / 3. + st::infoProfileTopBarGiftTopRight.x(),
-			userpicRect.y() - st::infoProfileTopBarGiftTopRight.y());
-		delayValue = 0.9;
-		break;
-	default: // Bottom right.
-		giftPos = QPointF(
-			acx + aw / 3. + st::infoProfileTopBarGiftBottomRight.x(),
-			userpicRect.y() + ah - st::infoProfileTopBarGiftBottomRight.y());
-		delayValue = 0.;
-		break;
-	}
+	const auto side = (position < 3) ? -1. : 1.;
+	const auto slot = position % 3;
+	const auto size = st::infoProfileTopBarGiftSize;
+	const auto gap = st::infoProfileTopBarGiftGap;
+	const auto edge = std::max(0., std::min(acx, width() - acx) - size / 2. - gap);
+	const auto inner = std::min(aw / 2. + size / 2. + gap, edge);
+	const auto outer = std::min(inner + size + gap, edge);
+	const auto offset = std::min(ah / 2., size * 0.9);
+	const auto top = std::max(size / 2. + gap, acy - offset);
+	auto giftPos = QPointF(
+		acx + side * (slot ? inner : outer),
+		(slot == 1) ? top : (slot == 2) ? acy + offset : acy);
+	const auto delayValue = (slot == 0) ? 1.6 : (slot == 1) ? 0.9 : 0.;
 
 	const auto delayFraction = 0.2;
 	const auto maxDelayFraction = 1.6 * delayFraction;

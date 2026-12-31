@@ -3185,6 +3185,22 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		}
 		void setForwardOptions(Ui::ForwardOptions forwardOptions) {
 			_forwardOptions = forwardOptions;
+			_hideAuthor = forwardOptions.dropNames;
+		}
+		[[nodiscard]] rpl::producer<QString> authorLabel() const {
+			return _hideAuthor.value() | rpl::map([](bool hidden) {
+				return hidden
+					? tr::lng_telewhite_forward_without_author(tr::now)
+					: tr::lng_telewhite_forward_with_author(tr::now);
+			});
+		}
+		void toggleAuthor() {
+			auto next = forwardOptions();
+			next.dropNames = !next.dropNames;
+			if (!next.dropNames) {
+				next.dropCaptions = false;
+			}
+			setForwardOptions(next);
 		}
 
 		not_null<PeerListContent*> peerListContent() const {
@@ -3201,6 +3217,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	private:
 		rpl::event_stream<> _focusRequests;
 		Ui::ForwardOptions _forwardOptions;
+		rpl::variable<bool> _hideAuthor = false;
 		FilterId _filterId = 0;
 
 	};
@@ -3547,9 +3564,13 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	}();
 
 	{ // Chosen a single.
-		auto chosen = [show, draft = std::move(draft)](
+		auto chosen = [show, state, draft = std::move(draft)](
 				not_null<Data::Thread*> thread) mutable {
 			const auto peer = thread->peer();
+			draft.options = HistoryView::Controls::NormalizeForwardOptions(
+				&show->session(),
+				show->session().data().idsToItems(draft.ids),
+				state->box->forwardOptionsData());
 			if (peer->isSelf()
 				&& !draft.ids.empty()
 				&& draft.ids.front().peer != peer->id) {
@@ -3827,10 +3848,17 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		}
 	}, comment->lifetime());
 
+	const auto canToggleAuthor = showForwardOptions
+		&& HistoryView::Controls::CanHideForwardAuthor(session, itemsList);
 	state->controller->selectionChanges(
 	) | rpl::on_next([=] {
 		state->submitLifetime.destroy();
 		state->box->clearButtons();
+		if (canToggleAuthor) {
+			state->box->addLeftButton(state->box->authorLabel(), [=] {
+				state->box->toggleAuthor();
+			});
+		}
 		state->refreshStarsToSend();
 		if (state->controller->hasSelected()) {
 			const auto send = state->box->addButton(

@@ -642,6 +642,50 @@ void EnsureBubblesReadable(
 	EnsureSideReadable(palette, Outgoing(), args, true);
 }
 
+void EnsureInterfaceReadable(const style::palette &palette) {
+	const auto adjust = [&](const style::color &ink, const style::color &bg) {
+		if (bg->c.alpha() == 255 && ContrastOver(ink->c, bg->c) < 4.5) {
+			SetContrasted(ink, { bg->c }, 4.5);
+		}
+	};
+	adjust(palette.windowFg(), palette.windowBg());
+	adjust(palette.windowSubTextFg(), palette.windowBg());
+	adjust(palette.windowActiveTextFg(), palette.windowBg());
+	adjust(palette.windowBoldFg(), palette.windowBg());
+	adjust(palette.windowFgOver(), palette.windowBgOver());
+	adjust(palette.windowSubTextFgOver(), palette.windowBgOver());
+	adjust(palette.windowBoldFgOver(), palette.windowBgOver());
+	adjust(palette.windowFgActive(), palette.windowBgActive());
+	adjust(palette.boxTextFg(), palette.boxBg());
+	adjust(palette.boxTitleFg(), palette.boxBg());
+	adjust(palette.boxTitleAdditionalFg(), palette.boxBg());
+	adjust(palette.boxTextFgGood(), palette.boxBg());
+	adjust(palette.boxTextFgError(), palette.boxBg());
+	adjust(palette.activeButtonFg(), palette.activeButtonBg());
+	adjust(palette.activeButtonSecondaryFg(), palette.activeButtonBg());
+	adjust(palette.activeButtonFgOver(), palette.activeButtonBgOver());
+	adjust(palette.activeButtonSecondaryFgOver(), palette.activeButtonBgOver());
+	adjust(palette.lightButtonFg(), palette.lightButtonBg());
+	adjust(palette.lightButtonFgOver(), palette.lightButtonBgOver());
+	adjust(palette.sideBarTextFg(), palette.sideBarBg());
+	adjust(palette.sideBarTextFgActive(), palette.sideBarBgActive());
+	adjust(palette.dialogsNameFg(), palette.dialogsBg());
+	adjust(palette.dialogsTextFg(), palette.dialogsBg());
+	adjust(palette.dialogsDateFg(), palette.dialogsBg());
+	adjust(palette.dialogsDraftFg(), palette.dialogsBg());
+	adjust(palette.dialogsTextFgService(), palette.dialogsBg());
+	adjust(palette.dialogsNameFgOver(), palette.dialogsBgOver());
+	adjust(palette.dialogsTextFgOver(), palette.dialogsBgOver());
+	adjust(palette.dialogsDateFgOver(), palette.dialogsBgOver());
+	adjust(palette.dialogsDraftFgOver(), palette.dialogsBgOver());
+	adjust(palette.dialogsTextFgServiceOver(), palette.dialogsBgOver());
+	adjust(palette.dialogsNameFgActive(), palette.dialogsBgActive());
+	adjust(palette.dialogsTextFgActive(), palette.dialogsBgActive());
+	adjust(palette.dialogsDateFgActive(), palette.dialogsBgActive());
+	adjust(palette.dialogsDraftFgActive(), palette.dialogsBgActive());
+	adjust(palette.dialogsTextFgServiceActive(), palette.dialogsBgActive());
+}
+
 bool IsDarkPalette(const style::palette &palette) {
 	const auto background = palette.windowBg()->c;
 	return CountContrast(background, QColor(0, 0, 0))

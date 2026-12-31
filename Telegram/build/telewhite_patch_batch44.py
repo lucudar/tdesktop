@@ -52,8 +52,8 @@ for _feature in telewhite_patch.FEATURES:
             _piece['replace'] = _piece['replace'].replace(
                 '{ u"iOS 26"_q, 85, 55, 75, 20, 0, 20 }',
                 '{ u"iOS 26"_q, 50, 60, 80, 20, 0, 20 }').replace(
-                '{ u"Чистое стекло"_q, 100, 40, 90, 24, 1, 22 }',
-                '{ u"Чистое стекло"_q, 30, 35, 90, 22, 1, 22 }')
+                '{ tr::lng_telewhite_design_clear(tr::now), 100, 40, 90, 24, 1, 22 }',
+                '{ tr::lng_telewhite_design_clear(tr::now), 30, 35, 90, 22, 1, 22 }')
 
 ISLANDS_CODE = r'''// Liquid Glass, batch 44. The sharp and the frosted backdrop of a rect
 // of the widget, both in the pixels of the widget.

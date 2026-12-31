@@ -55,13 +55,8 @@ infoProfileTopBarPhotoBgShift: 55px;
 infoProfileTopBarPhotoBgNoActionsShift: 30px;
 infoProfileTopBarPhotoSize: 80px;
 infoProfileTopBarLastSeenSkip: point(8px, 1px);
-infoProfileTopBarGiftSize: 20px;
-infoProfileTopBarGiftLeft: point(15px, 13px);
-infoProfileTopBarGiftTopLeft: point(4px, 4px);
-infoProfileTopBarGiftBottomLeft: point(9px, 16px);
-infoProfileTopBarGiftRight: point(50px, 13px);
-infoProfileTopBarGiftTopRight: point(30px, 4px);
-infoProfileTopBarGiftBottomRight: point(40px, 13px);
+infoProfileTopBarGiftSize: 40px;
+infoProfileTopBarGiftGap: 8px;
 infoProfileTopBarActionButtonShadow: BoxShadow {
 	blurRadius: 1px;
 	offset: point(0px, 0px);

@@ -33,7 +33,6 @@ namespace Telewhite {
 // The zone over a list: the rows that are scrolled away are seen under
 // the glass search, menu button and folders, blurred and fading.
 
-inline constexpr auto kFrameRadius = 24.;
 // How much of the color of a box is in its glass: the content of a box
 // may fill parts of it with the same color, they must not stand out.
 inline constexpr auto kFrameBodyDark = 214;
@@ -83,7 +82,8 @@ inline void SheetFrameBackdrop(
 		QSize outer,
 		double ratio,
 		const QPainterPath &outline,
-		const SheetFrameStyle &style) {
+		const SheetFrameStyle &style,
+		bool modal = false) {
 	const auto size = QSize(
 		int(std::ceil(place.width() * ratio)),
 		int(std::ceil(place.height() * ratio)));
@@ -106,7 +106,7 @@ inline void SheetFrameBackdrop(
 			style.body.red(),
 			style.body.green(),
 			style.body.blue(),
-			std::clamp(alpha, 178, 248)));
+			modal ? 255 : std::clamp(alpha, 178, 248)));
 
 		// Only the pixels under a painted shape are changed, so the
 		// corners are cut by the area around the outline.
@@ -200,7 +200,8 @@ public:
 				frame->_outer,
 				frame->_ratio,
 				frame->_outline,
-				frame->_now);
+				frame->_now,
+				!frame->_opaque);
 			if (frame->_body.isNull()) {
 				return false;
 			}
@@ -346,8 +347,7 @@ private:
 		// A side of the layer that touches the window has no corners.
 		_top = (place.y() > 0);
 		_bottom = (place.y() + place.height() < outer.height());
-		const auto chosen = GlassTuningRef().uiRadius;
-		_radius = ((chosen > 0) ? chosen : kFrameRadius) * style.line;
+		_radius = FrameRadius(style.line);
 		const auto extra = 3. * _radius;
 		_shape = QRectF(
 			0.,

@@ -2405,6 +2405,7 @@ PRIVATE
     telewhite/telewhite_archive.h
     telewhite/telewhite_custom_texts.cpp
     telewhite/telewhite_custom_texts.h
+    telewhite/telewhite_contrast.h
     telewhite/telewhite_deleted.cpp
     telewhite/telewhite_deleted.h
     telewhite/telewhite_edit_history.cpp

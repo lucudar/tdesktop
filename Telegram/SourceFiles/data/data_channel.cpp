@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_channel.h"
+#include "telewhite/telewhite_archive.h"
 
 #include "api/api_chat_invite.h"
 #include "api/api_credits.h"
@@ -197,6 +198,10 @@ void ChannelData::setFlags(ChannelDataFlags which) {
 		: nullptr;
 	const auto wasIn = amIn();
 	const auto wasParticipant = amParticipant();
+	if (wasIn && isLoaded() && isMegagroup() && !isMonoforum()
+		&& (which & (Flag::Left | Flag::Forbidden))) {
+		Telewhite::GroupAccessLost(this);
+	}
 	if ((diff & Flag::MonoforumAdmin) && (which & Flag::MonoforumAdmin)) {
 		mgInfo->ensureMonoforum(this);
 		session().local().clearPeerTrustedPayForMessage(id);

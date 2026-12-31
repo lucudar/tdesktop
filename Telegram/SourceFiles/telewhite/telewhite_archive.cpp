@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/compose/compose_show.h"
 #include "core/application.h"
 #include "core/file_utilities.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
@@ -27,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "history/view/history_view_element.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "platform/platform_file_utilities.h"
@@ -41,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/image/image.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/format_values.h"
+#include "ui/toast/toast.h"
 #include "ui/vertical_list.h"
 #include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/fields/input_field.h"
@@ -58,6 +62,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSaveFile>
 #include <QtCore/QMimeDatabase>
 #include <QtGui/QPainter>
 
@@ -1694,7 +1699,379 @@ void JournalBox(
 	});
 }
 
+constexpr auto kLostGroupLifetime = crl::time(30 * 60 * 1000);
+constexpr auto kLostGroupLimit = 3;
+constexpr auto kLostMessageLimit = 40;
+constexpr auto kLostBytesLimit = int64(12 * 1024 * 1024);
+
+struct LocalAttachment {
+	QString name;
+	QString path;
+	QByteArray bytes;
+	int64 size = 0;
+};
+
+struct LocalGroupMessage {
+	QString title;
+	QString text;
+	LocalAttachment file;
+};
+
+struct LostGroup {
+	PeerId id = 0;
+	QString name;
+	TimeId date = 0;
+	crl::time expires = 0;
+	std::vector<LocalGroupMessage> messages;
+};
+
+struct LostGroupState {
+	std::vector<std::shared_ptr<LostGroup>> groups;
+	base::flat_map<PeerId, crl::time> leaving;
+	base::Timer timer;
+	rpl::event_stream<> cleared;
+
+	void prune() {
+		const auto now = crl::now();
+		auto next = now + kLostGroupLifetime;
+		const auto count = groups.size();
+		while (!groups.empty() && groups.back()->expires <= now) {
+			groups.pop_back();
+		}
+		if (!groups.empty()) {
+			next = groups.back()->expires;
+		}
+		for (auto i = begin(leaving); i != end(leaving);) {
+			if (i->second <= now) {
+				i = leaving.erase(i);
+			} else {
+				next = std::min(next, i->second);
+				++i;
+			}
+		}
+		if (!groups.empty() || !leaving.empty()) {
+			timer.callOnce(next - now);
+		} else {
+			timer.cancel();
+		}
+		if (groups.size() != count) {
+			cleared.fire({});
+		}
+	}
+
+	void clear() {
+		groups.clear();
+		leaving.clear();
+		timer.cancel();
+		cleared.fire({});
+	}
+};
+
+[[nodiscard]] LostGroupState *LostGroupsFor(not_null<Main::Session*> session) {
+	static auto states = base::flat_map<not_null<Main::Session*>, LostGroupState*>();
+	if (const auto i = states.find(session); i != end(states)) {
+		return i->second;
+	}
+	const auto state = session->lifetime().make_state<LostGroupState>();
+	states.emplace(session, state);
+	session->lifetime().add([=] { states.remove(session); });
+	state->timer.setCallback([=] { state->prune(); });
+	EnabledValue(Mod::GroupLossAlert) | rpl::on_next([=](bool enabled) {
+		if (!enabled) {
+			state->clear();
+		}
+	}, session->lifetime());
+	return state;
+}
+
+[[nodiscard]] LocalAttachment LocalFile(
+		not_null<HistoryItem*> item,
+		int64 &remaining) {
+	const auto media = item->media();
+	auto file = LocalAttachment();
+	if (!media || !item->allowsMediaDownloadControls()) {
+		return {};
+	}
+	if (const auto photo = dynamic_cast<Data::MediaPhoto*>(media)) {
+		const auto data = photo->photo();
+		const auto view = data ? data->activeMediaView() : nullptr;
+		if (!view) {
+			return {};
+		}
+		file.bytes = view->imageBytes(Data::PhotoSize::Large);
+		file.size = file.bytes.size();
+		file.name = u"photo_"_q + QString::number(item->date()) + u".jpg"_q;
+	} else if (const auto document = dynamic_cast<Data::MediaFile*>(media)) {
+		const auto data = document->document();
+		if (!data || data->forbidsFileSave() || data->sticker() || data->size <= 0) {
+			return {};
+		}
+		file.size = data->size;
+		file.path = data->filepath();
+		if (file.path.isEmpty() && file.size <= remaining) {
+			if (const auto view = data->activeMediaView()) {
+				file.bytes = view->bytes();
+			}
+		}
+		file.name = FileName(data, item->date());
+	}
+	if (file.name.isEmpty() || file.size <= 0) {
+		return {};
+	} else if (file.path.isEmpty()) {
+		if (file.bytes.size() != file.size || file.size > remaining) {
+			return {};
+		}
+		remaining -= file.size;
+	}
+	return file;
+}
+
+void CaptureLocalMessages(not_null<History*> history, LostGroup &group) {
+	auto remaining = kLostBytesLimit;
+	auto scanned = 0;
+	const auto add = [&](not_null<HistoryItem*> item) {
+		if (!item->isRegular() || item->isEphemeral() || item->isService()
+			|| item->mediaDestroyAt() || item->ttlDestroyAt() || !item->allowsForward()
+			|| !item->allowsMediaDownloadControls()) {
+			return;
+		}
+		auto text = item->originalText().text;
+		const auto media = item->media();
+		if (text.isEmpty() && media) {
+			text = media->pinnedTextSubstring();
+		}
+		auto file = LocalFile(item, remaining);
+		if (text.isEmpty() && file.name.isEmpty()) {
+			return;
+		}
+		group.messages.push_back({
+			.title = item->from()->name() + u" · "_q + ShortDateTime(item->date()),
+			.text = std::move(text),
+			.file = std::move(file),
+		});
+	};
+	if (history->blocks.empty()) {
+		if (const auto item = history->lastMessage()) {
+			add(item);
+		}
+	}
+	for (auto b = history->blocks.rbegin(); b != history->blocks.rend(); ++b) {
+		const auto &list = (*b)->messages;
+		for (auto i = list.rbegin(); i != list.rend(); ++i) {
+			if (++scanned > 3 * kLostMessageLimit
+				|| group.messages.size() >= kLostMessageLimit) {
+				return;
+			}
+			add((*i)->data());
+		}
+	}
+}
+
+[[nodiscard]] bool SaveLocalFile(const LocalAttachment &file, const QString &path) {
+	auto output = QSaveFile(path);
+	auto input = QFile(file.path);
+	if (file.size <= 0) {
+		return false;
+	}
+	if (!file.path.isEmpty()) {
+		if (QFileInfo(file.path) == QFileInfo(path)) {
+			return QFileInfo(file.path).size() == file.size;
+		}
+		if (!input.open(QIODevice::ReadOnly) || input.size() != file.size) {
+			return false;
+		}
+	} else if (file.bytes.size() != file.size) {
+		return false;
+	}
+	if (!output.open(QIODevice::WriteOnly)) {
+		return false;
+	}
+	if (file.path.isEmpty()) {
+		return output.write(file.bytes) == file.size && output.commit();
+	}
+	for (auto left = file.size; left > 0;) {
+		const auto chunk = input.read(std::min<int64>(left, 256 * 1024));
+		if (chunk.isEmpty() || output.write(chunk) != chunk.size()) {
+			return false;
+		}
+		left -= chunk.size();
+	}
+	return output.commit();
+}
+
+void LostGroupBox(
+		not_null<Ui::GenericBox*> box,
+		not_null<Window::SessionController*> controller,
+		std::weak_ptr<LostGroup> weak) {
+	const auto group = weak.lock();
+	if (!group || !Enabled(Mod::GroupLossAlert) || group->expires <= crl::now()) {
+		box->setTitle(tr::lng_telewhite_lost_groups());
+		Ui::AddDividerText(box->verticalLayout(), tr::lng_telewhite_lost_empty());
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+		return;
+	}
+	const auto session = &controller->session();
+	const auto show = box->uiShow();
+	const auto list = box->verticalLayout();
+	box->setTitle(rpl::single(group->name));
+	box->setWidth(st::boxWideWidth);
+	Ui::AddDividerText(list, group->messages.empty()
+		? tr::lng_telewhite_lost_no_copy()
+		: tr::lng_telewhite_lost_intro());
+	const auto peer = session->data().peer(group->id);
+	const auto channel = peer->asChannel();
+	if ((channel && (channel->amIn() || (!channel->isForbidden() && channel->isPublic())))
+		|| (peer->asChat() && peer->asChat()->amIn())) {
+		AddEntryActions(list, { {
+			tr::lng_telewhite_lost_chat(tr::now),
+			[=] { OpenInChat(controller, box, peer->id, ShowAtUnreadMsgId); },
+		} }, QString());
+	}
+	for (auto i = 0; i != int(group->messages.size()); ++i) {
+		const auto &message = group->messages[i];
+		Ui::AddSubsectionTitle(list, rpl::single(message.title));
+		if (!message.text.isEmpty()) {
+			AddEntryText(list, { message.text }, {}, show, false);
+		}
+		const auto name = message.file.name;
+		if (name.isEmpty()) {
+			continue;
+		}
+		const auto save = [=] {
+			FileDialog::GetWritePath(
+				Core::App().getFileDialogParent(),
+				tr::lng_save_file(tr::now),
+				QString(),
+				filedialogNextFilename(name, QString()),
+				crl::guard(session, [=](const QString &path) {
+					const auto owner = weak.lock();
+					if (path.isEmpty() || !owner || owner->expires <= crl::now()
+						|| !Enabled(Mod::GroupLossAlert)) {
+						return;
+					}
+					const auto file = owner->messages[i].file;
+					const auto alive = base::make_weak(session);
+					crl::async([=] {
+						const auto ok = SaveLocalFile(file, path);
+						crl::on_main([=] {
+							if (alive && show->valid()) {
+								show->showToast(ok
+									? tr::lng_telewhite_deleted_file_saved(tr::now)
+									: tr::lng_telewhite_lost_failed(tr::now));
+							}
+						});
+					});
+				}));
+		};
+		AddEntryActions(list, { { tr::lng_telewhite_deleted_save(tr::now), save } },
+			name + u" · "_q + Ui::FormatSizeText(message.file.size));
+	}
+	LostGroupsFor(session)->cleared.events() | rpl::on_next([=] {
+		if (weak.expired()) {
+			box->closeBox();
+		}
+	}, box->lifetime());
+	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+}
+
 } // namespace
+
+void GroupLeaveRequested(not_null<PeerData*> peer, bool leaving) {
+	if (!Enabled(Mod::GroupLossAlert)) {
+		return;
+	}
+	const auto state = LostGroupsFor(&peer->session());
+	if (leaving) {
+		state->leaving[peer->id] = crl::now() + 60000;
+	} else {
+		state->leaving.remove(peer->id);
+	}
+	state->prune();
+}
+
+void GroupAccessLost(not_null<PeerData*> peer) {
+	if (!Enabled(Mod::GroupLossAlert)) {
+		return;
+	}
+	const auto session = &peer->session();
+	const auto state = LostGroupsFor(session);
+	state->prune();
+	if (state->leaving.remove(peer->id)) {
+		return;
+	}
+	auto entry = std::make_shared<LostGroup>();
+	entry->id = peer->id;
+	entry->name = peer->name();
+	entry->date = base::unixtime::now();
+	entry->expires = crl::now() + kLostGroupLifetime;
+	if (const auto history = session->data().historyLoaded(peer)) {
+		if (peer->allowsForwarding()) {
+			CaptureLocalMessages(history, *entry);
+		}
+	}
+	auto &list = state->groups;
+	std::erase_if(list, [&](const auto &group) { return group->id == peer->id; });
+	list.insert(list.begin(), entry);
+	if (list.size() > kLostGroupLimit) {
+		list.pop_back();
+	}
+	state->cleared.fire({});
+	const auto weak = std::weak_ptr<LostGroup>(entry);
+	crl::on_main(session, [=] {
+		if (weak.expired() || Core::App().passcodeLocked()
+			|| (peer->asChat() && peer->asChat()->amIn())
+			|| (peer->asChannel() && peer->asChannel()->amIn())) {
+			return;
+		}
+		const auto &windows = session->windows();
+		if (windows.empty()) {
+			return;
+		}
+		const auto window = windows.front();
+		const auto guard = base::make_weak(window);
+		auto text = TextWithEntities{ tr::lng_telewhite_lost_notice(
+			tr::now, lt_group, peer->name()) };
+		text.append(u" "_q).append(tr::link(tr::lng_telewhite_lost_open(tr::now), 1));
+		window->showToast({
+			.text = std::move(text),
+			.filter = [=](const ClickHandlerPtr &, Qt::MouseButton button) {
+				if (!guard || button != Qt::LeftButton || weak.expired()) {
+					return false;
+				}
+				guard->show(Box(LostGroupBox, guard.get(), weak));
+				return true;
+			},
+			.duration = crl::time(10000),
+		});
+	});
+	state->prune();
+}
+
+void ShowLostGroups(not_null<Window::SessionController*> controller) {
+	const auto state = LostGroupsFor(&controller->session());
+	state->prune();
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(tr::lng_telewhite_lost_groups());
+		const auto list = box->verticalLayout();
+		if (state->groups.empty()) {
+			Ui::AddDividerText(list, tr::lng_telewhite_lost_empty());
+		} else {
+			for (const auto &entry : state->groups) {
+				const auto weak = std::weak_ptr<LostGroup>(entry);
+				AddEntryActions(list, { { entry->name, [=] {
+					box->getDelegate()->show(Box(LostGroupBox, controller, weak));
+				} } }, ShortDateTime(entry->date));
+			}
+			box->addLeftButton(tr::lng_telewhite_lost_clear(), [=] {
+				state->clear();
+			});
+		}
+		state->cleared.events() | rpl::on_next([=] {
+			box->closeBox();
+		}, box->lifetime());
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+	}));
+}
 
 void RememberDeleted(not_null<HistoryItem*> item) {
 	if (!item->isRegular() || item->isService()) {

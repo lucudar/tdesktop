@@ -4,6 +4,7 @@ This file is part of Telewhite, a fork of Telegram Desktop.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
+#include "telewhite/telewhite_contrast.h"
 #include "telewhite/telewhite_preview.h"
 #include "telewhite/telewhite_frame.h"
 #include "telewhite/telewhite_notify_frame.h"
@@ -329,6 +330,26 @@ void CheckSurfaces() {
 	Check(flat.pixelColor(0, 0) == dark, "no glass with setting off");
 }
 
+void CheckBadgeInk() {
+	using namespace Telewhite;
+	for (auto r = 0; r <= 255; r += 15) {
+		for (auto g = 0; g <= 255; g += 15) {
+			for (auto b = 0; b <= 255; b += 15) {
+				const auto fill = QColor(r, g, b);
+				for (const auto ink : { QColor(Qt::white), QColor(Qt::black),
+						QColor(190, 245, 50), QColor(140, 160, 122) }) {
+					const auto chosen = BadgeInk(ink, fill);
+					const auto a = BadgeLuminance(chosen) + 0.05;
+					const auto c = BadgeLuminance(fill) + 0.05;
+					Check(std::max(a, c) / std::min(a, c) >= 4.5, "badge contrast");
+				}
+			}
+		}
+	}
+	Check(BadgeInk(Qt::white, QColor(194, 248, 39)) == Qt::black, "lime counter");
+	Check(BadgeInk(Qt::white, QColor(60, 35, 122)) == Qt::white, "purple counter");
+}
+
 void CheckSettingsRows() {
 	using namespace Telewhite;
 	auto sheet = QWidget();
@@ -375,12 +396,25 @@ void CheckSettingsRows() {
 			const auto pressed = render(dark, scale, false, true);
 			Check(pressed.pixelColor(center) == Qt::red, "ripple on release");
 			Check(pressed.pixel(0, 0) == idle.pixel(0, 0), "clipped ripple");
+			row.setProperty(kNestedRowInset, 26);
+			for (const auto rtl : { false, true }) {
+				row.setLayoutDirection(rtl ? Qt::RightToLeft : Qt::LeftToRight);
+				const auto nested = render(dark, scale, true, true);
+				const auto y = center.y();
+				for (auto x = 0; x < int(26 * scale); ++x) {
+					const auto at = rtl ? nested.width() - 1 - x : x;
+					Check(nested.pixel(at, y) == idle.pixel(at, y), "rail bounds");
+				}
+				Check(nested.pixelColor(center) == Qt::red, "nested ripple");
+			}
+			row.setLayoutDirection(Qt::LeftToRight);
+			row.setProperty(kNestedRowInset, QVariant());
 		}
 	}
-	Check(backgrounds == 0 && ripples == 10, "no idle sheet paint");
+	Check(backgrounds == 0 && ripples == 30, "no idle sheet paint");
 	SetGlassUiEnabled(false);
 	render(true, 1., true, false);
-	Check(backgrounds == 1 && ripples == 11, "classic row callbacks");
+	Check(backgrounds == 1 && ripples == 31, "classic row callbacks");
 	GlassTuningRef() = GlassTuning();
 }
 
@@ -563,9 +597,20 @@ void CheckWorker() {
 int main(int argc, char **argv) {
 	const auto app = QApplication(argc, argv);
 	CheckSurfaces();
+	CheckBadgeInk();
 	CheckSettingsRows();
 	CheckSheetSlides();
 	CheckPageFrost();
+	{
+		using namespace Telewhite;
+		const auto place = QRect(20, 20, 300, 240);
+		const auto outline = LiquidPath(QRectF(0., 0., 300., 240.), 24.);
+		const auto body = QColor(26, 34, 17);
+		const auto modal = SheetFrameBody(Pattern({ 40, 35 }), place,
+			{ 360, 300 }, 1., outline, { Qt::black, body, 1. }, true);
+		Check(modal.pixelColor(150, 100) == body, "modal hides text below");
+		Check(modal.pixelColor(0, 0).alpha() == 0, "modal rounded corners");
+	}
 	CheckNotifyBackdrop();
 	CheckAmbient();
 	CheckReduction();

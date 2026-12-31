@@ -1144,6 +1144,7 @@ void ChatBackground::saveForRevert() {
 }
 
 void ChatBackground::saveAdjustableColors() {
+	Ui::EnsureInterfaceReadable(*style::main_palette::get());
 	for (auto &color : _adjustableColors) {
 		color.original = color.item->c;
 	}

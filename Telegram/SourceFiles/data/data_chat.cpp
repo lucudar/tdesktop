@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_chat.h"
+#include "telewhite/telewhite_archive.h"
 
 #include "api/api_invite_links.h"
 #include "apiwrap.h"
@@ -136,6 +137,11 @@ void ChatData::invalidateParticipants() {
 
 void ChatData::setFlags(ChatDataFlags which) {
 	const auto wasIn = amIn();
+	if (wasIn && isLoaded() && !migrateTo()
+		&& !(which & ChatDataFlag::Deactivated)
+		&& (which & (ChatDataFlag::Left | ChatDataFlag::Forbidden))) {
+		Telewhite::GroupAccessLost(this);
+	}
 	_flags.set(which);
 	if (wasIn && !amIn()) {
 		crl::on_main(&session(), [=] {

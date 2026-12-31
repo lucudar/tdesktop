@@ -46,91 +46,82 @@ struct DesignPreset {
 	int bubbles = 16;
 };
 
-constexpr auto kDesignOptions = std::array{
-	Option::GlassBlur,
-	Option::GlassTint,
-	Option::GlassShine,
-	Option::UiRadius,
-	Option::AvatarShape,
-	Option::BubbleRadius,
-};
-
 [[nodiscard]] const std::vector<DesignPreset> &DesignPresets() {
 	static const auto result = std::vector<DesignPreset>{
-		{ u"Как в Telewhite"_q, 50, 72, 50, 0, 0, 16 },
+		{ tr::lng_telewhite_design_default(tr::now), 50, 72, 50, 0, 0, 16 },
 		{ u"iOS 26"_q, 85, 55, 75, 20, 0, 20 },
-		{ u"Мягкий"_q, 65, 65, 40, 16, 1, 18 },
-		{ u"Строгий"_q, 25, 88, 15, 6, 2, 8 },
-		{ u"Чистое стекло"_q, 100, 40, 90, 24, 1, 22 },
+		{ tr::lng_telewhite_design_soft(tr::now), 65, 65, 40, 16, 1, 18 },
+		{ tr::lng_telewhite_design_sharp(tr::now), 25, 88, 15, 6, 2, 8 },
+		{ tr::lng_telewhite_design_clear(tr::now), 100, 40, 90, 24, 1, 22 },
 	};
 	return result;
 }
 
-void ApplyDesignPreset(const DesignPreset &preset) {
-	SetOption(Option::GlassBlur, preset.blur);
-	SetOption(Option::GlassTint, preset.tint);
-	SetOption(Option::GlassShine, preset.shine);
-	SetOption(Option::UiRadius, preset.radius);
-	SetOption(Option::AvatarShape, preset.avatar);
-	SetOption(Option::BubbleRadius, preset.bubbles);
+[[nodiscard]] DesignValues PresetValues(const DesignPreset &preset) {
+	return { preset.blur, preset.tint, preset.shine,
+		preset.radius, preset.avatar, preset.bubbles };
 }
 
-[[nodiscard]] QString DesignCode() {
+[[nodiscard]] int PresetIndex(const DesignValues &values) {
+	const auto &presets = DesignPresets();
+	for (auto i = 0; i != int(presets.size()); ++i) {
+		if (PresetValues(presets[i]) == values) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+[[nodiscard]] QString DesignCode(const DesignValues &values) {
 	auto parts = QStringList{ u"TW1"_q };
-	for (const auto option : kDesignOptions) {
-		parts.push_back(QString::number(OptionNow(option)));
+	for (const auto value : values) {
+		parts.push_back(QString::number(value));
 	}
 	return parts.join(QChar('.'));
 }
 
-[[nodiscard]] bool ApplyDesignCode(const QString &code) {
+[[nodiscard]] std::optional<DesignValues> ReadDesignCode(const QString &code) {
+	if (code.size() > 128) {
+		return std::nullopt;
+	}
 	const auto parts = code.trimmed().split(QChar('.'));
 	if (int(parts.size()) != int(kDesignOptions.size()) + 1
 		|| parts[0] != u"TW1"_q) {
-		return false;
+		return std::nullopt;
 	}
-	auto values = std::vector<int>();
-	for (auto i = 1; i != int(parts.size()); ++i) {
+	auto values = DesignValues();
+	constexpr auto low = DesignValues{ 0, 30, 0, 0, 0, kBubbleRadiusMin };
+	constexpr auto high = DesignValues{ 100, 95, 100, 24, 2, kBubbleRadiusMax };
+	for (auto i = 0; i != int(values.size()); ++i) {
 		auto ok = false;
-		const auto value = parts[i].toInt(&ok);
-		if (!ok) {
-			return false;
+		const auto value = parts[i + 1].toInt(&ok);
+		if (!ok || value < low[i] || value > high[i]) {
+			return std::nullopt;
 		}
-		values.push_back(value);
+		values[i] = value;
 	}
-	ApplyDesignPreset(DesignPreset{
-		.blur = std::clamp(values[0], 0, 100),
-		.tint = std::clamp(values[1], 30, 95),
-		.shine = std::clamp(values[2], 0, 100),
-		.radius = std::clamp(values[3], 0, 24),
-		.avatar = std::clamp(values[4], 0, 2),
-		.bubbles = std::clamp(
-			values[5],
-			kBubbleRadiusMin,
-			kBubbleRadiusMax),
-	});
-	return true;
+	return values;
 }
 
 class DesignPreview final : public Ui::RpWidget {
 public:
-	explicit DesignPreview(QWidget *parent);
+	DesignPreview(QWidget *parent, rpl::producer<DesignValues> values);
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
 
+private:
+	DesignValues _values = {};
+
 };
 
-DesignPreview::DesignPreview(QWidget *parent)
+DesignPreview::DesignPreview(
+	QWidget *parent,
+	rpl::producer<DesignValues> values)
 : RpWidget(parent) {
 	resize(width(), style::ConvertScale(196));
-	auto changes = std::vector<rpl::producer<int>>();
-	for (const auto option : kDesignOptions) {
-		changes.push_back(OptionValue(option));
-	}
-	rpl::combine(
-		std::move(changes)
-	) | rpl::on_next([=](const std::vector<int> &) {
+	std::move(values) | rpl::on_next([=](const DesignValues &now) {
+		_values = now;
 		update();
 	}, lifetime());
 }
@@ -146,18 +137,18 @@ void DesignPreview::paintEvent(QPaintEvent *) {
 	};
 	const auto ratio = style::DevicePixelRatio();
 	const auto bubbleRadius = float64(style::ConvertScale(std::clamp(
-		OptionNow(Option::BubbleRadius),
+		_values[5],
 		kBubbleRadiusMin,
 		kBubbleRadiusMax)));
-	const auto uiRadiusValue = OptionNow(Option::UiRadius);
+	const auto uiRadiusValue = _values[3];
 	const auto uiRadius = float64(style::ConvertScale(
 		(uiRadiusValue > 0) ? uiRadiusValue : 12));
-	const auto shine = std::clamp(OptionNow(Option::GlassShine), 0, 100)
+	const auto shine = std::clamp(_values[2], 0, 100)
 		/ 50.;
-	const auto tintAlpha = std::clamp(OptionNow(Option::GlassTint), 30, 95)
+	const auto tintAlpha = std::clamp(_values[1], 30, 95)
 		/ 100.;
-	const auto blur = std::clamp(OptionNow(Option::GlassBlur), 0, 100);
-	const auto shape = std::clamp(OptionNow(Option::AvatarShape), 0, 2);
+	const auto blur = std::clamp(_values[0], 0, 100);
+	const auto shape = std::clamp(_values[4], 0, 2);
 
 	// The wallpaper with a few bright spots and two bubbles.
 	auto scene = QImage(
@@ -193,14 +184,19 @@ void DesignPreview::paintEvent(QPaintEvent *) {
 		q.drawText(
 			in.adjusted(s(12.), 0., -s(12.), 0.),
 			Qt::AlignLeft | Qt::AlignVCenter,
-			u"Как тебе стекло?"_q);
+			tr::lng_telewhite_design_text(tr::now));
 		q.setPen(st::historyTextOutFg->c);
 		q.drawText(
 			out.adjusted(s(12.), 0., -s(12.), 0.),
 			Qt::AlignLeft | Qt::AlignVCenter,
-			u"Огонь!"_q);
+			tr::lng_telewhite_design_reply(tr::now));
 	}
 	auto p = QPainter(this);
+	const auto previewRadius = std::min(uiRadius, h / 4.);
+	p.setRenderHint(QPainter::Antialiasing);
+	auto shapeClip = QPainterPath();
+	shapeClip.addRoundedRect(QRectF(rect()), previewRadius, previewRadius);
+	p.setClipPath(shapeClip);
 	p.drawImage(QPoint(), scene);
 
 	// The glass header: the blurred slice, the tint and the shine.
@@ -227,7 +223,7 @@ void DesignPreview::paintEvent(QPaintEvent *) {
 			QPointF(header.bottomLeft()));
 		gloss.setColorAt(
 			0.,
-			QColor(255, 255, 255, std::clamp(int(28 * shine), 0, 255)));
+			QColor(255, 255, 255, std::clamp(int(14 * shine), 0, 255)));
 		gloss.setColorAt(0.6, QColor(255, 255, 255, 0));
 		gloss.setColorAt(1., QColor(255, 255, 255, 0));
 		p.fillRect(header, QBrush(gloss));
@@ -235,21 +231,21 @@ void DesignPreview::paintEvent(QPaintEvent *) {
 	auto hq = PainterHighQualityEnabler(p);
 	const auto avatar = QRectF(s(12.), s(8.), s(32.), s(32.));
 	p.setPen(Qt::NoPen);
-	p.setBrush(QColor(0xff, 0x8a, 0xac));
+	p.setBrush(st::windowBgActive->c);
 	if (shape > 0) {
 		const auto radius = avatar.width() * ((shape == 1) ? 0.36 : 0.22);
 		p.drawRoundedRect(avatar, radius, radius);
 	} else {
 		p.drawEllipse(avatar);
 	}
-	p.setPen(QColor(255, 255, 255));
+	p.setPen(Telewhite::BadgeInk(st::windowFgActive->c, st::windowBgActive->c));
 	p.setFont(st::semiboldFont->f);
 	p.drawText(avatar, Qt::AlignCenter, u"А"_q);
 	p.setPen(st::windowFg->c);
 	p.drawText(
 		QRectF(s(52.), s(8.), w - s(60.), s(32.)),
 		Qt::AlignLeft | Qt::AlignVCenter,
-		u"Аня"_q);
+		tr::lng_telewhite_design_name(tr::now));
 
 	// The glass capsule of the input field.
 	const auto capsule = QRectF(s(12.), h - s(44.), w - s(24.), s(34.));
@@ -263,7 +259,7 @@ void DesignPreview::paintEvent(QPaintEvent *) {
 		capsule.bottomLeft());
 	capsuleGloss.setColorAt(
 		0.,
-		QColor(255, 255, 255, std::clamp(int(36 * shine), 0, 255)));
+		QColor(255, 255, 255, std::clamp(int(16 * shine), 0, 255)));
 	capsuleGloss.setColorAt(0.55, QColor(255, 255, 255, 0));
 	capsuleGloss.setColorAt(1., QColor(255, 255, 255, 0));
 	p.setBrush(QBrush(capsuleGloss));
@@ -276,160 +272,161 @@ void DesignPreview::paintEvent(QPaintEvent *) {
 	p.drawText(
 		capsule.adjusted(s(14.), 0., -s(14.), 0.),
 		Qt::AlignLeft | Qt::AlignVCenter,
-		u"Сообщение"_q);
-}
-
-// A row with the value on the right and a slider under it, the returned
-// callback moves the slider when the value is changed by a preset.
-[[nodiscard]] Fn<void()> AddDesignSlider(
-		not_null<Ui::VerticalLayout*> container,
-		QString title,
-		Option option,
-		int steps,
-		Fn<int(int)> toValue,
-		Fn<int(int)> toIndex,
-		Fn<QString(int)> label) {
-	const auto row = AddButtonWithLabel(
-		container,
-		rpl::single(title),
-		OptionValue(option) | rpl::map(label),
-		st::autoDownloadLimitButton);
-	row->setAttribute(Qt::WA_TransparentForMouseEvents);
-	const auto slider = container->add(
-		object_ptr<Ui::MediaSlider>(container, st::autoDownloadLimitSlider),
-		st::autoDownloadLimitPadding);
-	slider->resize(st::autoDownloadLimitSlider.seekSize);
-	slider->setPseudoDiscrete(
-		steps,
-		toValue,
-		toValue(toIndex(OptionNow(option))),
-		[=](int chosen) {
-			if (OptionNow(option) != chosen) {
-				SetOption(option, chosen);
-			}
-		});
-	return [=] {
-		slider->setValue(
-			toIndex(OptionNow(option)) / float64(std::max(steps - 1, 1)));
-	};
+		tr::lng_telewhite_design_send(tr::now));
 }
 
 void DesignStudioBox(not_null<Ui::GenericBox*> box) {
-	box->setTitle(rpl::single(u"Конструктор дизайна"_q));
+	box->setTitle(tr::lng_telewhite_design_studio());
 	box->setWidth(st::boxWideWidth);
 	const auto container = box->verticalLayout();
+	const auto draft = box->lifetime().make_state<rpl::variable<DesignValues>>();
+	auto initial = DesignValues();
+	for (auto i = 0; i != int(initial.size()); ++i) {
+		initial[i] = OptionNow(kDesignOptions[i]);
+	}
+	*draft = initial;
 	container->add(
-		object_ptr<DesignPreview>(container),
+		object_ptr<DesignPreview>(container, draft->value()),
 		st::boxRowPadding);
-	const auto refreshers = box->lifetime().make_state<
-		std::vector<Fn<void()>>>();
-	const auto refreshAll = [=] {
-		for (const auto &refresh : *refreshers) {
-			refresh();
-		}
+
+	const auto styleButton = AddButtonWithLabel(
+		container,
+		tr::lng_telewhite_design_style(),
+		draft->value() | rpl::map([](const DesignValues &values) {
+			const auto i = PresetIndex(values);
+			return (i < 0)
+				? tr::lng_telewhite_design_custom(tr::now)
+				: DesignPresets()[i].name;
+		}),
+		st::settingsButtonNoIcon);
+	styleButton->setClickedCallback([=] {
+		box->getDelegate()->show(Box([=](not_null<Ui::GenericBox*> choice) {
+			auto names = std::vector<QString>();
+			for (const auto &preset : DesignPresets()) {
+				names.push_back(preset.name);
+			}
+			const auto index = PresetIndex(draft->current());
+			if (index < 0) {
+				names.push_back(tr::lng_telewhite_design_custom(tr::now));
+			}
+			SingleChoiceBox(choice, {
+				.title = tr::lng_telewhite_design_style(),
+				.options = names,
+				.initialSelection = (index < 0) ? (int(names.size()) - 1) : index,
+				.callback = crl::guard(box, [=](int i) {
+					if (i >= 0 && i < int(DesignPresets().size())) {
+						*draft = PresetValues(DesignPresets()[i]);
+					}
+				}),
+			});
+		}));
+	});
+
+	const auto percent = [](int v) { return QString::number(v) + QChar('%'); };
+	const auto pixels = [](int v) {
+		return v ? QString::number(v) + u" px"_q : tr::lng_telewhite_design_auto(tr::now);
 	};
-	const auto percent = [](int value) {
-		return QString::number(value) + QChar('%');
-	};
-	const auto pixels = [](int value) {
-		return QString::number(value) + u" px"_q;
-	};
-	const auto addSlider = [&](
-			QString title,
-			Option option,
+	const auto slider = [=](
+			rpl::producer<QString> title,
+			int id,
 			int from,
 			int till,
 			int step,
 			Fn<QString(int)> label) {
-		const auto steps = (till - from) / step + 1;
-		refreshers->push_back(AddDesignSlider(
+		const auto values = [=] {
+			return draft->value() | rpl::map([=](const DesignValues &now) {
+				return now[id];
+			}) | rpl::distinct_until_changed();
+		};
+		const auto row = AddButtonWithLabel(
 			container,
 			std::move(title),
-			option,
-			steps,
+			values() | rpl::map(label),
+			st::autoDownloadLimitButton);
+		row->setAttribute(Qt::WA_TransparentForMouseEvents);
+		const auto control = container->add(
+			object_ptr<Ui::MediaSlider>(container, st::autoDownloadLimitSlider),
+			st::autoDownloadLimitPadding);
+		control->resize(st::autoDownloadLimitSlider.seekSize);
+		control->setPseudoDiscrete(
+			(till - from) / step + 1,
 			[=](int index) { return from + index * step; },
+			draft->current()[id],
 			[=](int value) {
-				return std::clamp((value - from) / step, 0, steps - 1);
-			},
-			std::move(label)));
+				auto now = draft->current();
+				now[id] = value;
+				*draft = now;
+			});
+		values() | rpl::on_next([=](int value) {
+			control->setValue((value - from) / float64(till - from));
+		}, control->lifetime());
 	};
-	addSlider(u"Размытие стекла"_q, Option::GlassBlur, 0, 100, 5, percent);
-	addSlider(u"Плотность стекла"_q, Option::GlassTint, 30, 95, 5, percent);
-	addSlider(u"Блик стекла"_q, Option::GlassShine, 0, 100, 5, percent);
-	addSlider(
-		u"Скругление капсул и карточек"_q,
-		Option::UiRadius,
-		0,
-		24,
-		2,
-		[=](int value) {
-			return (value > 0) ? pixels(value) : u"Авто"_q;
-		});
-	addSlider(
-		u"Форма аватарок"_q,
-		Option::AvatarShape,
-		0,
-		2,
-		1,
-		[](int value) {
-			return (value == 1)
-				? u"Сквиркл"_q
-				: (value == 2)
-				? u"Квадрат"_q
-				: u"Круг"_q;
-		});
-	addSlider(
-		u"Скругление пузырей (после перезапуска)"_q,
-		Option::BubbleRadius,
-		kBubbleRadiusMin,
-		kBubbleRadiusMax,
-		kBubbleRadiusStep,
-		pixels);
+	Ui::AddSubsectionTitle(container, Enabled(Mod::GlassUi)
+		? tr::lng_telewhite_design_frost()
+		: tr::lng_telewhite_design_disabled());
+	slider(tr::lng_telewhite_design_blur(), 0, 0, 100, 1, percent);
+	slider(tr::lng_telewhite_design_tint(), 1, 30, 95, 1, percent);
+	slider(tr::lng_telewhite_design_shine(), 2, 0, 100, 1, percent);
+	Ui::AddSubsectionTitle(container, tr::lng_telewhite_design_shapes());
+	slider(tr::lng_telewhite_design_radius(), 3, 0, 24, 1, pixels);
+	slider(tr::lng_telewhite_design_avatars(), 4, 0, 2, 1, [](int shape) {
+		return (shape == 1) ? tr::lng_telewhite_design_squircle(tr::now)
+			: (shape == 2) ? tr::lng_telewhite_design_square(tr::now)
+			: tr::lng_telewhite_design_circle(tr::now);
+	});
+	slider(tr::lng_telewhite_design_bubbles(), 5,
+		kBubbleRadiusMin, kBubbleRadiusMax, kBubbleRadiusStep, pixels);
 
-	Ui::AddSkip(container);
-	for (const auto &preset : DesignPresets()) {
-		const auto button = AddButtonWithLabel(
-			container,
-			rpl::single(preset.name),
-			rpl::single(u"Пресет"_q),
-			st::settingsButtonNoIcon);
-		button->setClickedCallback([=] {
-			ApplyDesignPreset(preset);
-			refreshAll();
-		});
-	}
 	const auto copy = AddButtonWithLabel(
 		container,
-		rpl::single(u"Скопировать код стиля"_q),
+		tr::lng_telewhite_design_copy(),
 		rpl::single(QString()),
 		st::settingsButtonNoIcon);
 	copy->setClickedCallback([=] {
-		QGuiApplication::clipboard()->setText(DesignCode());
-		box->showToast(u"Код стиля скопирован: отправьте его другу"_q);
+		QGuiApplication::clipboard()->setText(DesignCode(draft->current()));
+		box->showToast(tr::lng_telewhite_design_copied(tr::now));
 	});
-	const auto field = box->addRow(object_ptr<Ui::InputField>(
-		box,
-		st::defaultInputField,
-		rpl::single(u"Вставьте код стиля TW1…"_q),
-		QString()));
-	box->addButton(rpl::single(u"Готово"_q), [=] { box->closeBox(); });
-	box->addLeftButton(rpl::single(u"Применить код"_q), [=] {
-		if (ApplyDesignCode(field->getLastText())) {
-			refreshAll();
-			box->showToast(u"Стиль применён"_q);
+	const auto paste = AddButtonWithLabel(
+		container,
+		tr::lng_telewhite_design_paste(),
+		rpl::single(QString()),
+		st::settingsButtonNoIcon);
+	paste->setClickedCallback([=] {
+		if (const auto values = ReadDesignCode(QGuiApplication::clipboard()->text())) {
+			*draft = *values;
 		} else {
-			field->showError();
+			box->showToast(tr::lng_telewhite_design_invalid(tr::now));
 		}
 	});
+	box->addLeftButton(tr::lng_telewhite_design_reset(), [=] {
+		*draft = PresetValues(DesignPresets().front());
+	});
+	box->addButton(tr::lng_settings_apply(), [=] {
+		SaveDesign(draft->current());
+		box->closeBox();
+	});
+	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
 }
 
 void AddDesignStudio(SectionBuilder &builder) {
 	const auto controller = builder.controller();
 	builder.addButton({
 		.id = u"telewhite/design/studio"_q,
-		.title = rpl::single(u"Конструктор дизайна"_q),
+		.title = tr::lng_telewhite_design_studio(),
 		.st = &st::settingsButtonNoIcon,
-		.label = rpl::single(u"Стекло, углы, аватарки"_q),
+		.label = rpl::combine(
+			OptionValue(Option::GlassBlur),
+			OptionValue(Option::GlassTint),
+			OptionValue(Option::GlassShine),
+			OptionValue(Option::UiRadius),
+			OptionValue(Option::AvatarShape),
+			OptionValue(Option::BubbleRadius)
+		) | rpl::map([](int blur, int tint, int shine, int radius, int avatar, int bubbles) {
+			const auto index = PresetIndex({ blur, tint, shine, radius, avatar, bubbles });
+			return (index < 0)
+				? tr::lng_telewhite_design_custom(tr::now)
+				: DesignPresets()[index].name;
+		}),
 		.onClick = [=] {
 			controller->show(Box(DesignStudioBox));
 		},
@@ -441,6 +438,8 @@ void AddDesignStudio(SectionBuilder &builder) {
 			u"аватарки"_q,
 			u"скругление"_q,
 			u"пресет"_q,
+			u"пузыри"_q,
+			u"радиус"_q,
 			u"design"_q,
 		},
 	});
@@ -477,7 +476,17 @@ FEATURES = [
                 'find': r'''void SetOption(Option option, int value);''',
                 'replace': r'''void SetOption(Option option, int value);
 
-// The design studio values (glass, rounding, userpics) are applied now.
+inline constexpr auto kDesignOptions = std::array{
+	Option::GlassBlur,
+	Option::GlassTint,
+	Option::GlassShine,
+	Option::UiRadius,
+	Option::AvatarShape,
+	Option::BubbleRadius,
+};
+
+using DesignValues = std::array<int, kDesignOptions.size()>;
+void SaveDesign(const DesignValues &values);
 void ApplyDesign();''',
             },
             {
@@ -578,6 +587,26 @@ void ApplyDesignNow(bool repaint) {
 	case Option::UiRadius:
 	case Option::AvatarShape: ApplyDesignNow(true); break;
 	default: break;
+	}
+}
+
+void SaveDesign(const DesignValues &values) {
+	auto changed = false;
+	for (auto i = 0; i != int(values.size()); ++i) {
+		const auto option = kDesignOptions[i];
+		const auto value = values[i];
+		if (OptionNow(option) == value) {
+			continue;
+		}
+		OptionValues()[int(option)] = value;
+		Core::App().settings().writePref<QByteArray>(
+			Key(option),
+			QByteArray::number(value));
+		changed = true;
+	}
+	if (changed) {
+		Core::App().saveSettingsDelayed();
+		ApplyDesignNow(true);
 	}
 }
 

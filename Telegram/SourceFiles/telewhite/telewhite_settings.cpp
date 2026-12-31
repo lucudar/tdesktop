@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "telewhite/telewhite_settings.h"
 
 #include "telewhite/telewhite_sheet.h"
+#include "telewhite/telewhite_contrast.h"
 
 #include "base/platform/base_platform_info.h"
 #include "core/application.h"
@@ -633,6 +634,14 @@ void NavRow::onStateChanged(State was, StateChangeSource source) {
 		break;
 	case Group::Chats:
 		mod(
+			u"chats/group-loss"_q,
+			&tr::lng_telewhite_lost_notify,
+			Mod::GroupLossAlert,
+			Scene::SaveDeleted,
+			{ u"группы"_q, u"исключение"_q, u"кик"_q });
+		result.back().preview = false;
+		result.back().about = tr::lng_telewhite_lost_about(tr::now);
+		mod(
 			u"chats/spoilers"_q,
 			&tr::lng_telewhite_mods_no_spoilers,
 			Mod::NoSpoilers,
@@ -965,13 +974,19 @@ void NavRow::onStateChanged(State was, StateChangeSource source) {
 }
 
 void AddNestedRail(not_null<Ui::RpWidget*> row) {
+	row->setProperty(
+		Telewhite::kNestedRowInset,
+		st::settingsButtonNoIcon.padding.left()
+			+ 2 * std::max(style::ConvertScale(2), 1));
 	row->paintRequest(
 	) | rpl::on_next([=] {
 		auto p = QPainter(row.get());
 		const auto line = std::max(style::ConvertScale(2), 1);
 		p.fillRect(
 			QRect(
-				st::settingsButtonNoIcon.padding.left() + line,
+				row->isRightToLeft()
+					? row->width() - st::settingsButtonNoIcon.padding.left() - 2 * line
+					: st::settingsButtonNoIcon.padding.left() + line,
 				0,
 				line,
 				row->height()),
@@ -1294,74 +1309,6 @@ constexpr auto kBubbleRadiusStep = 2;
 constexpr auto kBubbleRadiusSteps = 12;
 constexpr auto kBubbleRadiusMax = kBubbleRadiusMin
 	+ (kBubbleRadiusSteps - 1) * kBubbleRadiusStep;
-
-[[nodiscard]] QString BubbleRadiusTitle() {
-	return u"Скругление пузырей"_q;
-}
-
-[[nodiscard]] object_ptr<Ui::RpWidget> CreateBubbleRadiusSlider(
-		not_null<Ui::VerticalLayout*> container,
-		not_null<Window::SessionController*> controller) {
-	const auto option = Option::BubbleRadius;
-	auto result = object_ptr<Ui::VerticalLayout>(container);
-	const auto raw = result.data();
-	const auto &rowSt = SliderLabelStyle();
-	const auto label = AddButtonWithLabel(
-		raw,
-		rpl::single(BubbleRadiusTitle()),
-		OptionValue(option) | rpl::map([](int value) {
-			return QString::number(value) + u" px"_q;
-		}),
-		rowSt);
-	label->setAttribute(Qt::WA_TransparentForMouseEvents);
-	const auto slider = raw->add(
-		object_ptr<Ui::MediaSlider>(raw, st::autoDownloadLimitSlider),
-		st::autoDownloadLimitPadding);
-	slider->resize(st::autoDownloadLimitSlider.seekSize);
-	slider->setPseudoDiscrete(
-		kBubbleRadiusSteps,
-		[](int index) {
-			return kBubbleRadiusMin + index * kBubbleRadiusStep;
-		},
-		std::clamp(
-			OptionNow(option),
-			kBubbleRadiusMin,
-			kBubbleRadiusMax),
-		[=](int value) {
-			if (OptionNow(option) != value) {
-				SetOption(option, value);
-			}
-		});
-	AttachLabelHelp(label.get(), rowSt, [=] {
-		ShowHelp(
-			controller,
-			rpl::single(BubbleRadiusTitle()),
-			u"Насколько круглые углы у\u00A0пузырей сообщений, фото и\u00A0файлов: от\u00A0почти квадратных до\u00A0совсем мягких. 16\u00A0px как в\u00A0Telegram. Применяется после перезапуска."_q);
-	}, raw);
-	return result;
-}
-
-void AddBubbleRadiusSlider(SectionBuilder &builder) {
-	builder.add([=](const WidgetContext &ctx) {
-		return SectionBuilder::WidgetToAdd{
-			.widget = CreateBubbleRadiusSlider(
-				ctx.container,
-				ctx.controller),
-		};
-	}, [=] {
-		return SearchEntry{
-			.id = u"telewhite/design/bubble-radius"_q,
-			.title = BubbleRadiusTitle(),
-			.keywords = {
-				u"скругление"_q,
-				u"углы"_q,
-				u"радиус"_q,
-				u"пузыри"_q,
-				u"bubbles"_q,
-			},
-		};
-	});
-}
 
 // The bubble rounding and the compact chats list are applied on the start,
 // the row is shown while the values differ from the ones in use.
@@ -2207,7 +2154,6 @@ void BuildDesign(SectionBuilder &builder) {
 		Mod::NoBubbleTails,
 		Scene::NoBubbleTails,
 		{ u"хвостики"_q, u"облачка"_q, u"пузыри"_q, u"bubbles"_q });
-	AddBubbleRadiusSlider(builder);
 	auto compact = ModToggleText(
 		u"telewhite/design/compact-chats"_q,
 		u"Компактный список чатов"_q,
@@ -2506,6 +2452,20 @@ void BuildSimpleGroup(SectionBuilder &builder, Group group) {
 	auto toggles = GroupToggles(group, builder.session());
 	for (auto i = 0; i != int(toggles.size()); ++i) {
 		AddToggle(builder, std::move(toggles[i]));
+		if (group == Group::Chats && !i) {
+			const auto controller = builder.controller();
+			const auto button = builder.addButton({
+				.id = u"telewhite/chats/lost-groups"_q,
+				.title = tr::lng_telewhite_lost_groups(),
+				.st = &NestedButtonStyle(),
+				.onClick = [=] { ShowLostGroups(controller); },
+				.keywords = { u"исключение"_q, u"кик"_q },
+				.shown = EnabledValue(Mod::GroupLossAlert),
+			});
+			if (button) {
+				AddNestedRail(button);
+			}
+		}
 		if (group == Group::Location && !i) {
 			AddFakePlace(builder);
 		}
@@ -2554,7 +2514,7 @@ void BuildMods(SectionBuilder &builder) {
 	AddGroupRow(builder, Group::Clean);
 	AddGroupRow(builder, Group::Design);
 	AddGroupRow(builder, Group::Texts);
-	EndPage(builder, tr::lng_telewhite_mods_hint());
+	EndPage(builder);
 }
 
 class ModsSection final : public Section<ModsSection> {
