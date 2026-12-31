@@ -268,7 +268,7 @@ Message::NameLineLayout Message::nameLineLayout() const {
 	validateFromNameText(from);
 	auto result = NameLineLayout{ .from = from };
 	if (from) {
-		result.nameText = &_fromName;
+		result.nameText = _fromName.get();
 	} else if (const auto info = item->displayHiddenSenderInfo()) {
 		result.nameText = &info->nameText();
 	}
