@@ -127,6 +127,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Info::Profile {
 namespace {
 
+[[nodiscard]] int ProfileGiftSide(int width) {
+	const auto available = width - st::infoProfileTopBarPhotoSize
+		- 6 * st::infoProfileTopBarGiftGap;
+	return std::clamp(available / 4, 1, int(st::infoProfileTopBarGiftSize));
+}
+
 class Userpic final
 	: public Ui::AbstractButton
 	, public Ui::AbstractTooltipShower {
@@ -2983,7 +2989,7 @@ void TopBar::updateGiftButtonsGeometry(
 	if (width() <= 0) {
 		return;
 	}
-	const auto sz = st::infoProfileTopBarGiftSize;
+	const auto sz = ProfileGiftSide(width());
 	const auto halfSz = sz / 2.;
 	for (const auto &gift : _pinnedToTopGifts) {
 		if (gift.button) {
@@ -3791,7 +3797,7 @@ QPointF TopBar::calculateGiftPosition(
 
 	const auto side = (position < 3) ? -1. : 1.;
 	const auto slot = position % 3;
-	const auto size = st::infoProfileTopBarGiftSize;
+	const auto size = ProfileGiftSide(width());
 	const auto gap = st::infoProfileTopBarGiftGap;
 	const auto edge = std::max(0., std::min(acx, width() - acx) - size / 2. - gap);
 	const auto inner = std::min(aw / 2. + size / 2. + gap, edge);
@@ -3883,8 +3889,7 @@ void TopBar::paintPinnedToTopGifts(
 			}
 		}
 		if (!frameToRender.isNull()) {
-			const auto frameSize = frameToRender.width()
-				/ style::DevicePixelRatio();
+			const auto frameSize = ProfileGiftSide(width());
 			const auto halfFrameSize = frameSize / 2.;
 			const auto resultPos = QPointF(
 				giftPos.x() - halfFrameSize,
@@ -3893,7 +3898,7 @@ void TopBar::paintPinnedToTopGifts(
 			auto bgPos = QPointF();
 			const auto bgSize = gift.bg.isNull()
 				? 0
-				: (gift.bg.width() / style::DevicePixelRatio());
+				: (frameSize * 3 / 2);
 			if (bgSize > 0) {
 				bgPos = QPointF(
 					resultPos.x() + (frameSize - bgSize) / 2.,
@@ -3903,9 +3908,11 @@ void TopBar::paintPinnedToTopGifts(
 			}
 			if (target.intersects(QRectF(clip))) {
 				if (bgSize > 0) {
-					p.drawImage(bgPos, gift.bg);
+					p.drawImage(QRectF(bgPos, QSizeF(bgSize, bgSize)), gift.bg);
 				}
-				p.drawImage(resultPos, frameToRender);
+				p.drawImage(
+					QRectF(resultPos, QSizeF(frameSize, frameSize)),
+					frameToRender);
 			}
 		}
 	}

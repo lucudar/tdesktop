@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/style/style_core_palette.h"
 #include "ui/color_contrast.h"
+#include "telewhite/telewhite_contrast.h"
 
 namespace Ui {
 namespace {
@@ -645,7 +646,10 @@ void EnsureBubblesReadable(
 void EnsureInterfaceReadable(const style::palette &palette) {
 	const auto adjust = [&](const style::color &ink, const style::color &bg) {
 		if (bg->c.alpha() == 255 && ContrastOver(ink->c, bg->c) < 4.5) {
-			SetContrasted(ink, { bg->c }, 4.5);
+			const auto adjusted = EnsureContrast(ink->c, { bg->c }, 4.5, true);
+			Set(ink, (ContrastOver(adjusted, bg->c) >= 4.5)
+				? adjusted
+				: Telewhite::BadgeInk(adjusted, bg->c));
 		}
 	};
 	adjust(palette.windowFg(), palette.windowBg());
